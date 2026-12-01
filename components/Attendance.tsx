@@ -3,12 +3,14 @@ import { User, Student, Attendance, AttendanceOpenRequest } from '../types';
 import { 
   CheckCircle, XCircle, AlertCircle, Clock, Check, X, Sun, Moon, 
   Lock, QrCode, Camera, Printer, Download, Key, History, Trash2,
-  Unlock, Calendar, Users, Info, ShieldCheck, Filter, ChevronRight
+  Unlock, Calendar, Users, Info, ShieldCheck, Filter, ChevronRight,
+  FileText, FileSpreadsheet, ChevronDown
 } from 'lucide-react';
 import { ADMIN_PHONE, getLocalDateString, getJakartaDateParts } from '../constants';
 import { QRCodeCanvas } from 'qrcode.react';
 import { jsPDF } from 'jspdf';
 import QRScanner from './QRScanner';
+import { exportDirectAttendanceFromMenu } from '../services/attendanceExportService';
 
 interface AttendanceProps {
   user: User;
@@ -83,6 +85,8 @@ const AttendanceView: React.FC<AttendanceProps> = ({
   const [lateReason, setLateReason] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [showRequestHistory, setShowRequestHistory] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [exportScope, setExportScope] = useState<'daily' | 'monthly'>('monthly');
 
   // State Modal Buka Absen Massal / Per Bulan (Khusus Admin)
   const [showAdminBulkOpenModal, setShowAdminBulkOpenModal] = useState(false);
@@ -667,7 +671,137 @@ const AttendanceView: React.FC<AttendanceProps> = ({
            <p className="text-sm text-gray-500">Pilih tanggal dan sesi halaqah</p>
         </div>
         
-        <div className="flex gap-4 items-center flex-wrap justify-end">
+        <div className="flex gap-3 items-center flex-wrap justify-end">
+            {user.role !== 'parent' && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowExportMenu(prev => !prev)}
+                  className="flex items-center gap-2 bg-slate-800 hover:bg-slate-900 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition shadow-sm"
+                  title={`Unduh data Absensi ${type === 'student' ? 'Santri' : 'Guru'} dalam format PDF, Word, atau Excel`}
+                >
+                  <Download size={15} />
+                  <span>Unduh (PDF / Word / Excel)</span>
+                  <ChevronDown size={14} className={`transition-transform ${showExportMenu ? 'rotate-180' : ''}`} />
+                </button>
+
+                {showExportMenu && (
+                  <>
+                    <div className="fixed inset-0 z-30" onClick={() => setShowExportMenu(false)} />
+                    <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl shadow-xl border border-slate-200 p-3.5 z-40 space-y-3 text-xs animate-fade-in">
+                      <div>
+                        <span className="text-[11px] font-bold text-slate-600 block mb-1.5">
+                          Cakupan Unduhan Absensi {type === 'student' ? 'Santri' : 'Guru'}:
+                        </span>
+                        <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                          <button
+                            type="button"
+                            onClick={() => setExportScope('daily')}
+                            className={`py-1.5 px-2 rounded-lg font-bold text-[11px] transition ${
+                              exportScope === 'daily' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                            }`}
+                          >
+                            Harian ({date.slice(8, 10)}/{date.slice(5, 7)})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExportScope('monthly')}
+                            className={`py-1.5 px-2 rounded-lg font-bold text-[11px] transition ${
+                              exportScope === 'monthly' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                            }`}
+                          >
+                            Rekap Bulan Ini
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5 pt-1 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            exportDirectAttendanceFromMenu({
+                              format: 'pdf',
+                              scope: exportScope,
+                              type,
+                              date,
+                              session,
+                              user,
+                              students,
+                              users,
+                              attendance,
+                              openRequests,
+                              searchQuery
+                            });
+                            setShowExportMenu(false);
+                          }}
+                          className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold transition"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Download size={14} className="text-emerald-600" />
+                            <span>Unduh PDF (.pdf)</span>
+                          </span>
+                          <span className="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded-full">Siap Cetak</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            exportDirectAttendanceFromMenu({
+                              format: 'word',
+                              scope: exportScope,
+                              type,
+                              date,
+                              session,
+                              user,
+                              students,
+                              users,
+                              attendance,
+                              openRequests,
+                              searchQuery
+                            });
+                            setShowExportMenu(false);
+                          }}
+                          className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold transition"
+                        >
+                          <span className="flex items-center gap-2">
+                            <FileText size={14} className="text-blue-600" />
+                            <span>Unduh Word (.doc)</span>
+                          </span>
+                          <span className="text-[10px] bg-blue-600 text-white px-2 py-0.5 rounded-full">Siap Edit</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            exportDirectAttendanceFromMenu({
+                              format: 'excel',
+                              scope: exportScope,
+                              type,
+                              date,
+                              session,
+                              user,
+                              students,
+                              users,
+                              attendance,
+                              openRequests,
+                              searchQuery
+                            });
+                            setShowExportMenu(false);
+                          }}
+                          className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-green-50 hover:bg-green-100 text-green-800 font-bold transition"
+                        >
+                          <span className="flex items-center gap-2">
+                            <FileSpreadsheet size={14} className="text-green-700" />
+                            <span>Unduh Excel (.xls)</span>
+                          </span>
+                          <span className="text-[10px] bg-green-700 text-white px-2 py-0.5 rounded-full">Multi-Sheet</span>
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
             {user.role === 'admin' && (
                 <button 
                   onClick={() => {

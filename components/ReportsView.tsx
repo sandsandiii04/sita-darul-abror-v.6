@@ -1,11 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import { User, Student, TahfidzRecord, Grade, Attendance, AttendanceOpenRequest } from '../types';
-import { Printer, Calendar, FileText, ChevronLeft, ChevronRight, Filter, Users, UserCheck, AlertTriangle, Download, Trash2, Layers } from 'lucide-react';
+import { Printer, Calendar, FileText, ChevronLeft, ChevronRight, Filter, Users, UserCheck, AlertTriangle, Download, Trash2, Layers, FileSpreadsheet } from 'lucide-react';
 import { LOGO_URL, getLocalMonthString } from '../constants';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from 'recharts';
 import { HalaqahReportView } from './HalaqahMonitoring/HalaqahReportView';
+import {
+  downloadStudentAttendanceExcel,
+  downloadStudentAttendanceWord,
+  downloadTeacherAttendanceExcel,
+  downloadTeacherAttendanceWord,
+  DailyAttendanceLogRow,
+  LateDetailExportRow,
+  StudentAttendanceExportRow,
+  TeacherAttendanceExportRow
+} from '../services/attendanceExportService';
 
 interface ReportsViewProps {
   user: User;
@@ -371,6 +381,261 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user, students, records, user
 
   const handleDownloadPDF = () => {
     setIsExporting(true);
+  };
+
+  const buildReportExportPayload = () => {
+    const cleanId = (id: any) => (id ? id.toString().split(' | ')[0].trim() : '');
+    const statusText = (st?: Attendance['status']) =>
+      st === 'present' ? 'Hadir' : st === 'sick' ? 'Sakit' : st === 'permission' ? 'Izin' : st === 'alpha' ? 'Alpha' : '-';
+
+    if (reportType === 'teacher') {
+      const teachers = users?.filter(u => u.role === 'teacher') || [];
+      const maxAttendance = period === 'weekly' ? 10 : period === 'monthly' ? 40 : period === 'semester' ? 240 : 480;
+      const periodLabelSmall = period === 'weekly' ? 'pekan' : period === 'monthly' ? 'bulan' : period === 'semester' ? 'semester' : 'tahun';
+
+      const getTeacherGender = (row: { name: string; gender?: 'L' | 'P' }): 'L' | 'P' => {
+        if (row.gender) return row.gender;
+        const lowerName = row.name.toLowerCase();
+        if (
+          lowerName.includes('ustadzah') ||
+          lowerName.includes('ustz') ||
+          lowerName.includes('usth') ||
+          lowerName.includes('ibu') ||
+          lowerName.includes('hj') ||
+          lowerName.includes('hjh') ||
+          lowerName.includes('perempuan')
+        ) {
+          return 'P';
+        }
+        return 'L';
+      };
+
+      let rawTeachers = teachers.map(t => {
+        const teacherAtt = attendance.filter(a => {
+          const aDate = new Date(a.date);
+          return cleanId(a.userId) === cleanId(t.id) && a.type === 'teacher' && aDate >= startDate && aDate <= endDate;
+        });
+        const present = teacherAtt.filter(a => a.status === 'present').length;
+        const sick = teacherAtt.filter(a => a.status === 'sick').length;
+        const permission = teacherAtt.filter(a => a.status === 'permission').length;
+        const alpha = teacherAtt.filter(a => a.status === 'alpha').length;
+        const totalDays = present + sick + permission + alpha;
+        const lateCount = (openRequests || []).filter(
+          r => cleanId(r.teacherId) === cleanId(t.id) && r.status === 'approved' && new Date(r.date) >= startDate && new Date(r.date) <= endDate
+        ).length;
+
+        return {
+          id: t.id,
+          name: t.name,
+          phone: t.phoneNumber || '-',
+          gender: t.gender,
+          present,
+          sick,
+          permission,
+          alpha,
+          lateCount,
+          percentage: totalDays > 0 ? Math.min(Math.round((present / maxAttendance) * 100), 100) : null
+        };
+      });
+
+      if (filterTeacherGender) {
+        rawTeachers = rawTeachers.filter(r => getTeacherGender(r) === filterTeacherGender);
+      }
+      const startNum = parseInt(filterStartNo) || 1;
+      const endNum = parseInt(filterEndNo) || rawTeachers.length;
+      const slicedTeachers: TeacherAttendanceExportRow[] = rawTeachers.slice(Math.max(0, startNum - 1), endNum);
+      const visibleIds = new Set(slicedTeachers.map(t => cleanId(t.id)));
+      const teacherNameById = new Map(teachers.map(t => [cleanId(t.id), t]));
+
+      const lateDetails: LateDetailExportRow[] = (openRequests || [])
+        .filter(r => r.status === 'approved' && visibleIds.has(cleanId(r.teacherId)) && new Date(r.date) >= startDate && new Date(r.date) <= endDate)
+        .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+        .map(r => ({
+          teacherName: teacherNameById.get(cleanId(r.teacherId))?.name || 'Guru',
+          date: r.date,
+          session: r.session,
+          typeLabel: r.type === 'student' ? 'Absen Santri' : 'Absen Diri',
+          lateReason: r.lateReason || '-'
+        }));
+
+      const dailyLogs: DailyAttendanceLogRow[] = attendance
+        .filter(a => {
+          if (a.type !== 'teacher') return false;
+          if (!visibleIds.has(cleanId(a.userId))) return false;
+          const aDate = new Date(a.date);
+          return aDate >= startDate && aDate <= endDate;
+        })
+        .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.session || '').localeCompare(b.session || ''))
+        .map(a => {
+          const t = teacherNameById.get(cleanId(a.userId));
+          return {
+            date: a.date,
+            session: a.session === 'pagi' ? 'Pagi' : 'Malam',
+            nisOrPhone: t?.phoneNumber || '-',
+            name: t?.name || 'Guru',
+            classOrRole: 'Guru Halaqah',
+            halaqah: '-',
+            statusLabel: statusText(a.status),
+            notes: a.lateReason || ''
+          };
+        });
+
+      return {
+        kind: 'teacher' as const,
+        rows: slicedTeachers,
+        lateDetails,
+        dailyLogs,
+        maxAttendanceNote: `* Catatan: Persentase kehadiran dihitung berdasarkan target kehadiran maksimal (${maxAttendance} kali hadir per ${periodLabelSmall}). Kehadiran di atas target dihitung 100%.`
+      };
+    }
+
+    // Student Report (Absensi Santri / Capaian Hafalan)
+    const isSingleStudent = user.role === 'parent' || Boolean(filterStudentId);
+    const studentMap = new Map(myStudents.map(s => [cleanId(s.id), s]));
+
+    const studentRows: StudentAttendanceExportRow[] = myStudents.map(st => {
+      const stRecords = records.filter(r => {
+        const rDate = new Date(r.date);
+        return r.studentId === st.id && rDate >= startDate && rDate <= endDate;
+      });
+      const sabaqRecords = stRecords.filter(r => r.type === 'sabaq' || r.type === 'ziyadah');
+      const sabqiRecords = stRecords.filter(r => r.type === 'sabqi');
+      const manzilRecords = stRecords.filter(r => r.type === 'manzil' || r.type === 'murojaah');
+      const totalScore = stRecords.reduce((acc, curr) => acc + gradeValue(curr.grade), 0);
+      const avgScore = stRecords.length > 0 ? totalScore / stRecords.length : 0;
+      const lastZiyadah =
+        sabaqRecords.length > 0
+          ? [...sabaqRecords].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0]
+          : null;
+
+      const stAtt = attendance.filter(a => {
+        const aDate = new Date(a.date);
+        return cleanId(a.userId) === cleanId(st.id) && a.type === 'student' && aDate >= startDate && aDate <= endDate;
+      });
+      const present = stAtt.filter(a => a.status === 'present').length;
+      const sick = stAtt.filter(a => a.status === 'sick').length;
+      const permission = stAtt.filter(a => a.status === 'permission').length;
+      const alpha = stAtt.filter(a => a.status === 'alpha').length;
+      const totalDays = present + sick + permission + alpha;
+
+      return {
+        id: st.id,
+        nis: st.nis || '-',
+        name: st.name,
+        className: st.class || '-',
+        halaqah: st.halaqah || '-',
+        present,
+        sick,
+        permission,
+        alpha,
+        percentage: totalDays > 0 ? Math.round((present / totalDays) * 100) : null,
+        sabaqCount: sabaqRecords.length,
+        sabqiCount: sabqiRecords.length,
+        manzilCount: manzilRecords.length,
+        avgScore,
+        predikat: getPredikat(avgScore),
+        lastAchievement: lastZiyadah
+          ? lastZiyadah.ayahStart > 0
+            ? `${lastZiyadah.surah} (${lastZiyadah.ayahStart}-${lastZiyadah.ayahEnd})`
+            : lastZiyadah.surah
+          : '-'
+      };
+    });
+
+    const dailyLogs: DailyAttendanceLogRow[] = attendance
+      .filter(a => {
+        if (a.type !== 'student') return false;
+        if (!studentMap.has(cleanId(a.userId))) return false;
+        const aDate = new Date(a.date);
+        return aDate >= startDate && aDate <= endDate;
+      })
+      .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.session || '').localeCompare(b.session || ''))
+      .map(a => {
+        const st = studentMap.get(cleanId(a.userId));
+        return {
+          date: a.date,
+          session: a.session === 'pagi' ? 'Pagi' : 'Malam',
+          nisOrPhone: st?.nis || '-',
+          name: st?.name || '-',
+          classOrRole: st?.class || '-',
+          halaqah: st?.halaqah || '-',
+          statusLabel: statusText(a.status),
+          notes: a.lateReason || ''
+        };
+      });
+
+    const singleStudentRecords =
+      isSingleStudent && myStudents[0]
+        ? records
+            .filter(r => {
+              const rDate = new Date(r.date);
+              return r.studentId === myStudents[0].id && rDate >= startDate && rDate <= endDate;
+            })
+            .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+        : undefined;
+
+    const filterParts: string[] = [];
+    if (filterClass) filterParts.push(`Kelas ${filterClass}`);
+    if (filterHalaqah) filterParts.push(filterHalaqah);
+    if (isSingleStudent && myStudents[0]) filterParts.push(myStudents[0].name);
+
+    const mode: 'recap' | 'hafalan_recap' =
+      !isSingleStudent && studentTab === 'absen' ? 'recap' : 'hafalan_recap';
+
+    return {
+      kind: 'student' as const,
+      mode,
+      rows: studentRows,
+      dailyLogs,
+      singleStudentRecords,
+      filterSummary: filterParts.join(' • ')
+    };
+  };
+
+  const handleDownloadWord = () => {
+    const payload = buildReportExportPayload();
+    if (payload.kind === 'teacher') {
+      downloadTeacherAttendanceWord({
+        periodLabel,
+        mode: 'recap',
+        maxAttendanceNote: payload.maxAttendanceNote,
+        rows: payload.rows,
+        lateDetails: payload.lateDetails
+      });
+    } else {
+      downloadStudentAttendanceWord({
+        periodLabel,
+        mode: payload.mode,
+        teacherLabel: user.role === 'teacher' ? user.name : teacherName,
+        filterSummary: payload.filterSummary,
+        rows: payload.rows,
+        singleStudentRecords: payload.singleStudentRecords
+      });
+    }
+  };
+
+  const handleDownloadExcel = () => {
+    const payload = buildReportExportPayload();
+    if (payload.kind === 'teacher') {
+      downloadTeacherAttendanceExcel({
+        periodLabel,
+        mode: 'recap',
+        maxAttendanceNote: payload.maxAttendanceNote,
+        rows: payload.rows,
+        lateDetails: payload.lateDetails,
+        dailyLogs: payload.dailyLogs
+      });
+    } else {
+      downloadStudentAttendanceExcel({
+        periodLabel,
+        mode: payload.mode,
+        teacherLabel: user.role === 'teacher' ? user.name : teacherName,
+        filterSummary: payload.filterSummary,
+        rows: payload.rows,
+        dailyLogs: payload.dailyLogs,
+        singleStudentRecords: payload.singleStudentRecords
+      });
+    }
   };
 
   const handleDownloadBulkPDF = async () => {
@@ -1356,15 +1621,33 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user, students, records, user
                  <button 
                     onClick={handleDownloadPDF}
                     disabled={isExporting || isBulkExporting}
-                    className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-lg transition-colors shadow font-medium text-sm disabled:opacity-50"
+                    className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg transition-colors shadow font-medium text-sm disabled:opacity-50"
                  >
                     <Download size={16} />
                     {isExporting ? 'Membuat PDF...' : 'Unduh PDF'}
                  </button>
                  <button 
+                    onClick={handleDownloadWord}
+                    disabled={isExporting || isBulkExporting}
+                    className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-colors shadow font-medium text-sm disabled:opacity-50"
+                    title="Unduh dokumen Microsoft Word (.doc)"
+                 >
+                    <FileText size={16} />
+                    Unduh Word
+                 </button>
+                 <button 
+                    onClick={handleDownloadExcel}
+                    disabled={isExporting || isBulkExporting}
+                    className="flex items-center gap-2 bg-green-700 hover:bg-green-800 text-white px-4 py-2 rounded-lg transition-colors shadow font-medium text-sm disabled:opacity-50"
+                    title="Unduh spreadsheet Microsoft Excel (.xls)"
+                 >
+                    <FileSpreadsheet size={16} />
+                    Unduh Excel
+                 </button>
+                 <button 
                     onClick={handlePrint}
                     disabled={isExporting || isBulkExporting}
-                    className="flex items-center gap-2 bg-gray-800 text-white px-5 py-2 rounded-lg hover:bg-black transition-colors shadow font-medium text-sm disabled:opacity-50"
+                    className="flex items-center gap-2 bg-gray-800 text-white px-4 py-2 rounded-lg hover:bg-black transition-colors shadow font-medium text-sm disabled:opacity-50"
                  >
                     <Printer size={16} />
                     Cetak / Print
