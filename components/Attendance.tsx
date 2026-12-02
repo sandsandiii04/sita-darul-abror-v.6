@@ -718,8 +718,9 @@ const AttendanceView: React.FC<AttendanceProps> = ({
                       <div className="space-y-1.5 pt-1 border-t border-slate-100">
                         <button
                           type="button"
-                          onClick={() => {
-                            exportDirectAttendanceFromMenu({
+                          onClick={async () => {
+                            setShowExportMenu(false);
+                            await exportDirectAttendanceFromMenu({
                               format: 'pdf',
                               scope: exportScope,
                               type,
@@ -732,7 +733,6 @@ const AttendanceView: React.FC<AttendanceProps> = ({
                               openRequests,
                               searchQuery
                             });
-                            setShowExportMenu(false);
                           }}
                           className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold transition"
                         >
@@ -745,8 +745,9 @@ const AttendanceView: React.FC<AttendanceProps> = ({
 
                         <button
                           type="button"
-                          onClick={() => {
-                            exportDirectAttendanceFromMenu({
+                          onClick={async () => {
+                            setShowExportMenu(false);
+                            await exportDirectAttendanceFromMenu({
                               format: 'word',
                               scope: exportScope,
                               type,
@@ -759,7 +760,6 @@ const AttendanceView: React.FC<AttendanceProps> = ({
                               openRequests,
                               searchQuery
                             });
-                            setShowExportMenu(false);
                           }}
                           className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold transition"
                         >
@@ -767,13 +767,14 @@ const AttendanceView: React.FC<AttendanceProps> = ({
                             <FileText size={14} className="text-blue-600" />
                             <span>Unduh Word (.doc)</span>
                           </span>
-                          <span className="text-[10px] bg-blue-600 text-white px-2 py-0.5 rounded-full">Siap Edit</span>
+                          <span className="text-[10px] bg-blue-600 text-white px-2 py-0.5 rounded-full">Kop & Logo</span>
                         </button>
 
                         <button
                           type="button"
-                          onClick={() => {
-                            exportDirectAttendanceFromMenu({
+                          onClick={async () => {
+                            setShowExportMenu(false);
+                            await exportDirectAttendanceFromMenu({
                               format: 'excel',
                               scope: exportScope,
                               type,
@@ -786,7 +787,6 @@ const AttendanceView: React.FC<AttendanceProps> = ({
                               openRequests,
                               searchQuery
                             });
-                            setShowExportMenu(false);
                           }}
                           className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-green-50 hover:bg-green-100 text-green-800 font-bold transition"
                         >

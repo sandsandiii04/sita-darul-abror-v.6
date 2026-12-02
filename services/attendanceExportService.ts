@@ -1,12 +1,70 @@
 // services/attendanceExportService.ts
-// Layanan Ekspor Dokumen Absensi Santri & Absensi Guru (PDF, Word .doc, Excel .xls SpreadsheetML)
+// Layanan Ekspor Dokumen Absensi Santri & Absensi Guru (PDF, Word .doc MHTML ber-Logo, Excel .xls SpreadsheetML)
 // SITA — Pondok Pesantren Darul Abror IBS
 
 import { jsPDF } from 'jspdf';
+import { LOGO_URL } from '../constants';
 import { Attendance, AttendanceOpenRequest, Student, TahfidzRecord, User } from '../types';
 import { sanitizeFormulaInjection } from './finalRecapExportService';
 
 const cleanSubId = (id: any): string => (id ? id.toString().split(' | ')[0].trim() : '');
+
+let cachedLogoDataUrl: string | null = null;
+
+/**
+ * Memuat LOGO_URL dan mengonversinya menjadi PNG Data URL (180x180, tajam untuk cetak 300 DPI)
+ * agar logo tampil 100% utuh di Microsoft Word (.doc MHTML) maupun jsPDF bahkan saat dibuka offline.
+ */
+async function getLogoPngDataUrl(): Promise<string | null> {
+  if (cachedLogoDataUrl) return cachedLogoDataUrl;
+  if (typeof window === 'undefined') return null;
+
+  return new Promise<string | null>(resolve => {
+    try {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      const timeout = window.setTimeout(() => resolve(null), 4000);
+
+      img.onload = () => {
+        window.clearTimeout(timeout);
+        try {
+          const size = 180;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(null);
+            return;
+          }
+          // Pertahankan rasio aspek logo di tengah kanvas transparan/putih
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, size, size);
+          const ratio = Math.min(size / (img.naturalWidth || size), size / (img.naturalHeight || size));
+          const drawW = (img.naturalWidth || size) * ratio;
+          const drawH = (img.naturalHeight || size) * ratio;
+          const dx = (size - drawW) / 2;
+          const dy = (size - drawH) / 2;
+          ctx.drawImage(img, dx, dy, drawW, drawH);
+          const dataUrl = canvas.toDataURL('image/png');
+          cachedLogoDataUrl = dataUrl;
+          resolve(dataUrl);
+        } catch {
+          resolve(null);
+        }
+      };
+
+      img.onerror = () => {
+        window.clearTimeout(timeout);
+        resolve(null);
+      };
+
+      img.src = LOGO_URL;
+    } catch {
+      resolve(null);
+    }
+  });
+}
 
 function escHtml(val: unknown): string {
   return String(val ?? '')
@@ -74,12 +132,23 @@ function formatTodayIndo(): string {
   });
 }
 
-function buildWordShell(title: string, bodyHtml: string): string {
-  return `<html xmlns:o="urn:schemas-microsoft-com:office:office"
+/**
+ * Membungkus HTML + Logo PNG ke dalam format MHTML resmi Microsoft Word (.doc)
+ * sehingga logo tersemat langsung di dalam file Word (tidak hilang & tidak terblokir internet)
+ * dan tata letak A4 persis seperti hasil unduhan PDF SITA.
+ */
+async function downloadWordDocumentWithLogo(title: string, bodyHtml: string, fileName: string): Promise<void> {
+  const logoDataUrl = await getLogoPngDataUrl();
+  const hasEmbeddedLogo = Boolean(logoDataUrl && logoDataUrl.startsWith('data:image/png;base64,'));
+  const mhtmlLogoLocation = 'http://sita.darulabror.local/assets/logo.png';
+  const imgSrc = hasEmbeddedLogo ? mhtmlLogoLocation : LOGO_URL;
+
+  const htmlContent = `<html xmlns:v="urn:schemas-microsoft-com:vml"
+xmlns:o="urn:schemas-microsoft-com:office:office"
 xmlns:w="urn:schemas-microsoft-com:office:word"
 xmlns="http://www.w3.org/TR/REC-html40">
 <head>
-  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
   <title>${escHtml(title)}</title>
   <!--[if gte mso 9]>
   <xml>
@@ -94,40 +163,145 @@ xmlns="http://www.w3.org/TR/REC-html40">
     @page Section1 {
       size: 595.3pt 841.9pt;
       mso-page-orientation: portrait;
-      margin: 36pt 36pt 36pt 36pt;
+      margin: 36pt 38pt 36pt 38pt;
+      mso-header-margin: 18pt;
+      mso-footer-margin: 18pt;
     }
-    div.Section1 { page: Section1; width: 523pt; margin: 0 auto; }
-    body { font-family: Calibri, Arial, sans-serif; font-size: 9.5pt; color: #0F172A; margin: 0; padding: 0; }
-    p { margin: 0; padding: 0; }
-    .kop-wrap { border-bottom: 2.5pt double #0F172A; padding-bottom: 8pt; margin-bottom: 12pt; text-align: center; }
-    .kop-title { font-family: Georgia, 'Times New Roman', serif; font-size: 14pt; font-weight: bold; color: #064E3B; letter-spacing: 0.5pt; text-transform: uppercase; }
-    .kop-sub { font-size: 10pt; font-weight: bold; color: #0F172A; margin-top: 2pt; }
-    .kop-addr { font-size: 8pt; color: #475569; margin-top: 2pt; }
-    .doc-title { font-size: 11.5pt; font-weight: bold; text-decoration: underline; text-transform: uppercase; text-align: center; color: #0F172A; }
-    .doc-meta { font-size: 9pt; color: #334155; text-align: center; margin-top: 3pt; margin-bottom: 10pt; }
-    table.data-table { width: 100%; border-collapse: collapse; font-size: 8.5pt; margin-top: 6pt; }
-    table.data-table th { background-color: #ECFDF5; color: #064E3B; border: 0.75pt solid #334155; padding: 5pt 4pt; font-weight: bold; text-align: center; }
-    table.data-table td { border: 0.5pt solid #64748B; padding: 4pt 5pt; vertical-align: middle; }
+    div.Section1 { page: Section1; width: 519pt; margin: 0 auto; }
+    body { font-family: Arial, Calibri, sans-serif; font-size: 9.5pt; color: #1F2937; margin: 0; padding: 0; background: #FFFFFF; }
+    p { margin: 0; padding: 0; mso-para-margin-top: 0pt; mso-para-margin-bottom: 0pt; }
+    table.kop-table { width: 519pt; table-layout: fixed; border-collapse: collapse; margin: 0 auto 14pt auto; }
+    table.kop-table td { border: none; border-bottom: 3pt double #1F2937; vertical-align: middle; padding: 0 0 10pt 0; }
+    .kop-title { font-family: Arial, Helvetica, sans-serif; font-size: 16pt; font-weight: bold; color: #064E3B; letter-spacing: 1.5pt; text-transform: uppercase; line-height: 1.2; }
+    .kop-sub { font-size: 9.5pt; font-weight: bold; color: #1F2937; letter-spacing: 0.3pt; margin-top: 2pt; line-height: 1.25; }
+    .kop-addr { font-size: 7.5pt; color: #6B7280; margin-top: 2pt; line-height: 1.25; }
+    .doc-header { text-align: center; margin-bottom: 14pt; }
+    .doc-title { font-size: 11.5pt; font-weight: bold; text-decoration: underline; text-transform: uppercase; color: #111827; line-height: 1.3; }
+    .doc-period { font-size: 9pt; font-weight: bold; color: #374151; margin-top: 3pt; }
+    .doc-submeta { font-size: 8pt; color: #4B5563; margin-top: 2pt; }
+    table.data-table { width: 519pt; table-layout: fixed; border-collapse: collapse; font-size: 9pt; margin-top: 6pt; }
+    table.data-table th { background-color: #F3F4F6; color: #374151; border: 0.75pt solid #D1D5DB; padding: 6.5pt 5pt; font-weight: bold; text-align: center; vertical-align: middle; }
+    table.data-table td { border: 0.75pt solid #D1D5DB; padding: 6pt 5pt; vertical-align: middle; color: #1F2937; word-wrap: break-word; }
+    .th-hadir { background-color: #F0FDF4 !important; color: #15803D !important; }
+    .td-hadir { background-color: #F0FDF4; color: #15803D; font-weight: bold; text-align: center; }
+    .th-sakit { background-color: #FFFBEB !important; color: #B45309 !important; }
+    .td-sakit { background-color: #FFFBEB; color: #B45309; text-align: center; }
+    .th-izin { background-color: #F0F9FF !important; color: #0369A1 !important; }
+    .td-izin { background-color: #F0F9FF; color: #0369A1; text-align: center; }
+    .th-alpha { background-color: #FFF1F2 !important; color: #BE123C !important; }
+    .td-alpha { background-color: #FFF1F2; color: #BE123C; text-align: center; }
+    .th-late { background-color: #FFFBEB !important; color: #B45309 !important; }
+    .td-late { background-color: #FFFBEB; color: #B45309; font-weight: bold; text-align: center; }
+    .th-pct { color: #4338CA !important; font-weight: bold; }
+    .td-pct { background-color: #EEF2FF; color: #4338CA; font-weight: bold; text-align: center; }
     .text-center { text-align: center; }
-    .text-right { text-align: right; }
+    .text-left { text-align: left; }
     .font-bold { font-weight: bold; }
-    .section-subtitle { font-size: 10pt; font-weight: bold; color: #0F172A; margin-top: 14pt; margin-bottom: 4pt; }
-    .note-text { font-size: 8pt; color: #475569; font-style: italic; margin-top: 6pt; }
-    table.sig-table { width: 100%; border-collapse: collapse; margin-top: 24pt; font-size: 9pt; }
+    .section-subtitle { font-size: 9.5pt; font-weight: bold; color: #1F2937; margin-top: 14pt; margin-bottom: 4pt; }
+    .note-text { font-size: 8pt; color: #6B7280; font-style: italic; margin-top: 6pt; }
+    table.sig-table { width: 519pt; table-layout: fixed; border-collapse: collapse; margin-top: 32pt; font-size: 9.5pt; page-break-inside: avoid; }
     table.sig-table td { border: none; text-align: center; vertical-align: top; padding: 2pt 8pt; }
+    .sig-city { font-size: 9.5pt; color: #4B5563; }
+    .sig-role { font-size: 9.5pt; font-weight: bold; color: #1F2937; }
+    .sig-sub { font-size: 8.5pt; font-weight: bold; color: #6B7280; margin-top: 2pt; }
   </style>
 </head>
 <body>
   <div class="Section1">
-    <div class="kop-wrap">
-      <p class="kop-title">PONPES DARUL ABROR IBS</p>
-      <p class="kop-sub">Lajnah Tahfidz Al-Qur'an</p>
-      <p class="kop-addr">Jl. Raya Samarang No.216, Mekarwangi, Kec. Tarogong Kaler, Kabupaten Garut, Jawa Barat 44151</p>
-    </div>
+    <table class="kop-table">
+      <tr>
+        <td style="width:58pt;text-align:left;">
+          <img src="${imgSrc}" width="56" height="56" style="width:42pt;height:42pt;" alt="Logo Darul Abror" />
+        </td>
+        <td style="width:403pt;text-align:center;padding-left:6pt;padding-right:6pt;">
+          <p class="kop-title">PONPES DARUL ABROR IBS</p>
+          <p class="kop-sub">Lajnah Tahfidz Al-Qur&#39;an</p>
+          <p class="kop-addr">Jl. Raya Samarang No.216, Mekarwangi, Kec. Tarogong Kaler, Kabupaten Garut, Jawa Barat 44151</p>
+        </td>
+        <td style="width:58pt;">&nbsp;</td>
+      </tr>
+    </table>
     ${bodyHtml}
   </div>
 </body>
 </html>`;
+
+  if (hasEmbeddedLogo && logoDataUrl) {
+    const base64Data = logoDataUrl.split(',')[1] || '';
+    const wrappedBase64 = base64Data.replace(/(.{76})/g, '$1\r\n');
+    const boundary = '----=_NextPart_SITA_DarulAbror_Doc_Boundary';
+
+    const mhtml = [
+      'MIME-Version: 1.0',
+      `Content-Type: multipart/related; boundary="${boundary}"; type="text/html"`,
+      '',
+      `--${boundary}`,
+      'Content-Location: http://sita.darulabror.local/document.htm',
+      'Content-Transfer-Encoding: quoted-printable',
+      'Content-Type: text/html; charset="utf-8"',
+      '',
+      encodeQuotedPrintableUtf8(htmlContent),
+      '',
+      `--${boundary}`,
+      `Content-Location: ${mhtmlLogoLocation}`,
+      'Content-Transfer-Encoding: base64',
+      'Content-Type: image/png',
+      '',
+      wrappedBase64,
+      '',
+      `--${boundary}--`,
+      ''
+    ].join('\r\n');
+
+    triggerBlobDownload(mhtml, fileName, 'application/msword;charset=utf-8');
+    return;
+  }
+
+  triggerBlobDownload('\uFEFF' + htmlContent, fileName, 'application/msword;charset=utf-8');
+}
+
+/**
+ * Encode UTF-8 string ke Quoted-Printable MHTML agar karakter Arab/Indonesia tampil murni di semua versi MS Word.
+ */
+function encodeQuotedPrintableUtf8(str: string): string {
+  const utf8Bytes = new TextEncoder().encode(str);
+  let out = '';
+  let lineLen = 0;
+
+  const pushChunk = (chunk: string) => {
+    if (lineLen + chunk.length > 73) {
+      out += '=\r\n';
+      lineLen = 0;
+    }
+    out += chunk;
+    lineLen += chunk.length;
+  };
+
+  for (let i = 0; i < utf8Bytes.length; i++) {
+    const b = utf8Bytes[i];
+    if (b === 13 && utf8Bytes[i + 1] === 10) {
+      out += '\r\n';
+      lineLen = 0;
+      i++;
+      continue;
+    }
+    if (b === 10) {
+      out += '\r\n';
+      lineLen = 0;
+      continue;
+    }
+    if ((b >= 33 && b <= 60) || (b >= 62 && b <= 126) || b === 9 || b === 32) {
+      // Hindari spasi/tab tepat di ujung baris tanpa encoding
+      if ((b === 32 || b === 9) && (i + 1 >= utf8Bytes.length || utf8Bytes[i + 1] === 10 || utf8Bytes[i + 1] === 13)) {
+        pushChunk('=' + b.toString(16).toUpperCase().padStart(2, '0'));
+      } else {
+        pushChunk(String.fromCharCode(b));
+      }
+    } else {
+      pushChunk('=' + b.toString(16).toUpperCase().padStart(2, '0'));
+    }
+  }
+  return out;
 }
 
 function buildSpreadsheetWorkbook(worksheetsXml: string): string {
@@ -198,7 +372,7 @@ function buildSpreadsheetWorkbook(worksheetsXml: string): string {
 }
 
 // ============================================================================
-// 1. EKSPOR LAPORAN ABSENSI GURU (BERKALA / BULANAN / HARIAN)
+// 1. EKSPOR LAPORAN ABSENSI GURU (PERSIS LAYOUT PDF + LOGO)
 // ============================================================================
 export interface TeacherAttendanceExportRow {
   id: string;
@@ -234,27 +408,32 @@ export interface DailyAttendanceLogRow {
   notes: string;
 }
 
-export function downloadTeacherAttendanceWord(params: {
+export async function downloadTeacherAttendanceWord(params: {
   title?: string;
   periodLabel: string;
   mode: 'recap' | 'daily';
   maxAttendanceNote?: string;
   rows: TeacherAttendanceExportRow[];
   lateDetails?: LateDetailExportRow[];
-}): void {
-  const docTitle = params.title || (params.mode === 'daily' ? 'Daftar Kehadiran Harian Guru Halaqah' : 'Laporan Kehadiran & Rekapitulasi Guru Halaqah');
+}): Promise<void> {
+  const docTitle =
+    params.title ||
+    (params.mode === 'daily'
+      ? 'Daftar Kehadiran Harian Guru Halaqah'
+      : 'Laporan Kehadiran & Rekapitulasi Guru Halaqah');
 
+  // Persis seperti tampilan PDF di ReportsView (8 kolom pada mode rekap, warna aksen lembut per status)
   const tableHtml =
     params.mode === 'daily'
       ? `<table class="data-table">
           <thead>
             <tr>
               <th style="width:28pt;">No</th>
-              <th>Nama Guru</th>
-              <th style="width:85pt;">Kontak</th>
-              <th style="width:70pt;">Status Kehadiran</th>
-              <th style="width:70pt;">Status Acc</th>
-              <th style="width:120pt;">Keterangan / Alasan</th>
+              <th style="text-align:left;">Nama Guru</th>
+              <th style="width:82pt;">Kontak</th>
+              <th style="width:74pt;" class="th-hadir">Status Kehadiran</th>
+              <th style="width:68pt;">Status Acc</th>
+              <th style="width:118pt;text-align:left;">Keterangan / Alasan</th>
             </tr>
           </thead>
           <tbody>
@@ -279,33 +458,31 @@ export function downloadTeacherAttendanceWord(params: {
       : `<table class="data-table">
           <thead>
             <tr>
-              <th style="width:26pt;">No</th>
-              <th>Nama Guru</th>
-              <th style="width:80pt;">Kontak</th>
-              <th style="width:40pt;">Hadir</th>
-              <th style="width:40pt;">Sakit</th>
-              <th style="width:40pt;">Izin</th>
-              <th style="width:40pt;">Alpha</th>
-              <th style="width:52pt;">Terlambat</th>
-              <th style="width:58pt;">Persentase</th>
+              <th style="width:30pt;">No</th>
+              <th style="text-align:left;">Nama Guru</th>
+              <th style="width:46pt;" class="th-hadir">Hadir</th>
+              <th style="width:46pt;" class="th-sakit">Sakit</th>
+              <th style="width:46pt;" class="th-izin">Izin</th>
+              <th style="width:46pt;" class="th-alpha">Alpha</th>
+              <th style="width:58pt;" class="th-late">Terlambat</th>
+              <th style="width:66pt;" class="th-pct">Persentase</th>
             </tr>
           </thead>
           <tbody>
             ${
               params.rows.length === 0
-                ? `<tr><td colspan="9" class="text-center">Tidak ada data guru.</td></tr>`
+                ? `<tr><td colspan="8" class="text-center">Tidak ada data guru.</td></tr>`
                 : params.rows
                     .map(
                       (r, i) => `<tr>
                         <td class="text-center">${i + 1}</td>
                         <td class="font-bold">${escHtml(r.name)}</td>
-                        <td class="text-center">${escHtml(r.phone || '-')}</td>
-                        <td class="text-center font-bold">${r.present}</td>
-                        <td class="text-center">${r.sick}</td>
-                        <td class="text-center">${r.permission}</td>
-                        <td class="text-center">${r.alpha}</td>
-                        <td class="text-center">${r.lateCount}x</td>
-                        <td class="text-center font-bold">${r.percentage !== null ? `${r.percentage}%` : '-'}</td>
+                        <td class="td-hadir">${r.present}</td>
+                        <td class="td-sakit">${r.sick}</td>
+                        <td class="td-izin">${r.permission}</td>
+                        <td class="td-alpha">${r.alpha}</td>
+                        <td class="td-late">${r.lateCount}x</td>
+                        <td class="td-pct">${r.percentage !== null ? `${r.percentage}%` : '-'}</td>
                       </tr>`
                     )
                     .join('')
@@ -313,60 +490,29 @@ export function downloadTeacherAttendanceWord(params: {
           </tbody>
         </table>`;
 
-  const lateHtml =
-    params.lateDetails && params.lateDetails.length > 0
-      ? `<p class="section-subtitle">Detail Alasan Keterlambatan Mengabsen Guru</p>
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th style="width:26pt;">No</th>
-              <th style="width:120pt;">Nama Guru</th>
-              <th style="width:68pt;">Tanggal</th>
-              <th style="width:48pt;">Sesi</th>
-              <th style="width:72pt;">Tipe Absen</th>
-              <th>Keterangan / Alasan Terlambat</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${params.lateDetails
-              .map(
-                (d, idx) => `<tr>
-                  <td class="text-center">${idx + 1}</td>
-                  <td class="font-bold">${escHtml(d.teacherName)}</td>
-                  <td class="text-center">${escHtml(d.date)}</td>
-                  <td class="text-center">${escHtml(d.session)}</td>
-                  <td class="text-center">${escHtml(d.typeLabel)}</td>
-                  <td>${escHtml(d.lateReason)}</td>
-                </tr>`
-              )
-              .join('')}
-          </tbody>
-        </table>`
-      : '';
-
   const bodyHtml = `
-    <p class="doc-title">${escHtml(docTitle)}</p>
-    <p class="doc-meta">${escHtml(params.periodLabel)}</p>
+    <div class="doc-header">
+      <p class="doc-title">${escHtml(docTitle)}</p>
+      <p class="doc-period">${escHtml(params.periodLabel)}</p>
+    </div>
     ${tableHtml}
     ${params.maxAttendanceNote ? `<p class="note-text">${escHtml(params.maxAttendanceNote)}</p>` : ''}
-    ${lateHtml}
     <table class="sig-table">
       <tr>
-        <td style="width:55%;"></td>
-        <td style="width:45%;">
-          <p>Garut, ${escHtml(formatTodayIndo())}</p>
-          <br/><br/><br/>
-          <p class="font-bold" style="text-decoration:underline;">Kabag Tahfiz Al Qur'an</p>
-          <p>Ma'had Darul Abror IBS</p>
+        <td style="width:58%;">&nbsp;</td>
+        <td style="width:42%;">
+          <p class="sig-city">Garut, ${escHtml(formatTodayIndo())}</p>
+          <p style="margin:0;line-height:36pt;font-size:1pt;">&nbsp;</p>
+          <p class="sig-role">Kabag Tahfiz Al Qur&#39;an</p>
+          <p class="sig-sub">Ma&#39;had Darul Abror IBS</p>
         </td>
       </tr>
     </table>`;
 
-  const html = buildWordShell(docTitle, bodyHtml);
-  triggerBlobDownload(
-    '\uFEFF' + html,
-    `Absensi_Guru_${sanitizeSlug(params.periodLabel)}.doc`,
-    'application/msword;charset=utf-8'
+  await downloadWordDocumentWithLogo(
+    docTitle,
+    bodyHtml,
+    `Laporan_Absensi_Guru_${sanitizeSlug(params.periodLabel)}.doc`
   );
 }
 
@@ -379,7 +525,11 @@ export function downloadTeacherAttendanceExcel(params: {
   lateDetails?: LateDetailExportRow[];
   dailyLogs?: DailyAttendanceLogRow[];
 }): void {
-  const docTitle = params.title || (params.mode === 'daily' ? 'DAFTAR KEHADIRAN HARIAN GURU HALAQAH' : 'LAPORAN KEHADIRAN & REKAPITULASI GURU HALAQAH');
+  const docTitle =
+    params.title ||
+    (params.mode === 'daily'
+      ? 'DAFTAR KEHADIRAN HARIAN GURU HALAQAH'
+      : 'LAPORAN KEHADIRAN & REKAPITULASI GURU HALAQAH');
 
   let sheet1Rows = '';
   if (params.mode === 'daily') {
@@ -537,13 +687,13 @@ export function downloadTeacherAttendanceExcel(params: {
   const xml = buildSpreadsheetWorkbook(sheet1Xml + sheet2Xml + sheet3Xml);
   triggerBlobDownload(
     '\uFEFF' + xml,
-    `Absensi_Guru_${sanitizeSlug(params.periodLabel)}.xls`,
+    `Laporan_Absensi_Guru_${sanitizeSlug(params.periodLabel)}.xls`,
     'application/vnd.ms-excel;charset=utf-8'
   );
 }
 
 // ============================================================================
-// 2. EKSPOR LAPORAN ABSENSI SANTRI (& REKAP HAFALAN/RAPOR SANTRI)
+// 2. EKSPOR LAPORAN ABSENSI SANTRI (PERSIS LAYOUT PDF + LOGO)
 // ============================================================================
 export interface StudentAttendanceExportRow {
   id: string;
@@ -557,7 +707,6 @@ export interface StudentAttendanceExportRow {
   alpha: number;
   percentage: number | null;
   dailyStatus?: string;
-  // Optional hafalan fields when exporting from Capaian Hafalan tab
   sabaqCount?: number;
   sabqiCount?: number;
   manzilCount?: number;
@@ -566,7 +715,7 @@ export interface StudentAttendanceExportRow {
   lastAchievement?: string;
 }
 
-export function downloadStudentAttendanceWord(params: {
+export async function downloadStudentAttendanceWord(params: {
   title?: string;
   periodLabel: string;
   mode: 'recap' | 'daily' | 'hafalan_recap';
@@ -574,13 +723,13 @@ export function downloadStudentAttendanceWord(params: {
   filterSummary?: string;
   rows: StudentAttendanceExportRow[];
   singleStudentRecords?: TahfidzRecord[];
-}): void {
+}): Promise<void> {
   const docTitle =
     params.title ||
     (params.mode === 'daily'
       ? 'Daftar Kehadiran Harian Santri'
       : params.mode === 'hafalan_recap'
-        ? 'Laporan Rekapitulasi Tahfidz & Kehadiran Santri'
+        ? 'Laporan Rekapitulasi Tahfidz Santri'
         : 'Laporan Rekapitulasi Kehadiran Santri');
 
   let tableHtml = '';
@@ -588,12 +737,12 @@ export function downloadStudentAttendanceWord(params: {
     tableHtml = `<table class="data-table">
       <thead>
         <tr>
-          <th style="width:26pt;">No</th>
-          <th style="width:55pt;">NIS</th>
-          <th>Nama Santri</th>
+          <th style="width:28pt;">No</th>
+          <th style="width:54pt;">NIS</th>
+          <th style="text-align:left;">Nama Santri</th>
           <th style="width:48pt;">Kelas</th>
-          <th style="width:85pt;">Halaqah</th>
-          <th style="width:78pt;">Status Kehadiran</th>
+          <th style="width:86pt;">Halaqah</th>
+          <th style="width:82pt;" class="th-hadir">Status Kehadiran</th>
         </tr>
       </thead>
       <tbody>
@@ -616,43 +765,36 @@ export function downloadStudentAttendanceWord(params: {
       </tbody>
     </table>`;
   } else if (params.mode === 'hafalan_recap') {
+    // Persis 9 kolom seperti PDF Laporan Rekapitulasi Tahfidz Santri di ReportsView
     tableHtml = `<table class="data-table">
       <thead>
         <tr>
-          <th style="width:22pt;">No</th>
-          <th>Nama Santri</th>
-          <th style="width:36pt;">Kelas</th>
-          <th style="width:38pt;">Sabaq</th>
-          <th style="width:38pt;">Sabqi</th>
-          <th style="width:38pt;">Manzil</th>
-          <th style="width:38pt;">Nilai</th>
-          <th style="width:48pt;">Predikat</th>
-          <th style="width:28pt;">H</th>
-          <th style="width:28pt;">S</th>
-          <th style="width:28pt;">I</th>
-          <th style="width:28pt;">A</th>
-          <th style="width:85pt;">Hafalan Terakhir</th>
+          <th style="width:26pt;">No</th>
+          <th style="text-align:left;">Nama Santri</th>
+          <th style="width:40pt;">Kelas</th>
+          <th style="width:52pt;" class="th-hadir">Sabaq (Ziyadah)</th>
+          <th style="width:52pt;" class="th-izin">Sabqi (Murojaah)</th>
+          <th style="width:48pt;" class="th-sakit">Manzil (Juz)</th>
+          <th style="width:48pt;">Rata-rata Nilai</th>
+          <th style="width:52pt;" class="th-pct">Predikat</th>
+          <th style="width:92pt;text-align:left;">Hafalan Terakhir</th>
         </tr>
       </thead>
       <tbody>
         ${
           params.rows.length === 0
-            ? `<tr><td colspan="13" class="text-center">Tidak ada data santri.</td></tr>`
+            ? `<tr><td colspan="9" class="text-center">Tidak ada data santri.</td></tr>`
             : params.rows
                 .map(
                   (r, i) => `<tr>
                     <td class="text-center">${i + 1}</td>
                     <td class="font-bold">${escHtml(r.name)}</td>
                     <td class="text-center">${escHtml(r.className)}</td>
-                    <td class="text-center">${r.sabaqCount ?? 0}x</td>
-                    <td class="text-center">${r.sabqiCount ?? 0}x</td>
-                    <td class="text-center">${r.manzilCount ?? 0}x</td>
+                    <td class="td-hadir">${r.sabaqCount ?? 0}x</td>
+                    <td class="td-izin font-bold">${r.sabqiCount ?? 0}x</td>
+                    <td class="td-sakit font-bold">${r.manzilCount ?? 0}x</td>
                     <td class="text-center">${r.avgScore && r.avgScore > 0 ? r.avgScore.toFixed(1) : '-'}</td>
-                    <td class="text-center font-bold">${escHtml(r.predikat || '-')}</td>
-                    <td class="text-center font-bold">${r.present}</td>
-                    <td class="text-center">${r.sick}</td>
-                    <td class="text-center">${r.permission}</td>
-                    <td class="text-center">${r.alpha}</td>
+                    <td class="td-pct">${escHtml(r.predikat || '-')}</td>
                     <td>${escHtml(r.lastAchievement || '-')}</td>
                   </tr>`
                 )
@@ -661,38 +803,35 @@ export function downloadStudentAttendanceWord(params: {
       </tbody>
     </table>`;
   } else {
+    // Persis 8 kolom seperti PDF Laporan Rekapitulasi Kehadiran Santri di ReportsView
     tableHtml = `<table class="data-table">
       <thead>
         <tr>
-          <th style="width:26pt;">No</th>
-          <th style="width:52pt;">NIS</th>
-          <th>Nama Santri</th>
-          <th style="width:45pt;">Kelas</th>
-          <th style="width:78pt;">Halaqah</th>
-          <th style="width:38pt;">Hadir</th>
-          <th style="width:38pt;">Sakit</th>
-          <th style="width:38pt;">Izin</th>
-          <th style="width:38pt;">Alpha</th>
-          <th style="width:56pt;">Persentase</th>
+          <th style="width:30pt;">No</th>
+          <th style="text-align:left;">Nama Santri</th>
+          <th style="width:48pt;">Kelas</th>
+          <th style="width:48pt;" class="th-hadir">Hadir</th>
+          <th style="width:48pt;" class="th-sakit">Sakit</th>
+          <th style="width:48pt;" class="th-izin">Izin</th>
+          <th style="width:48pt;" class="th-alpha">Alpha</th>
+          <th style="width:66pt;" class="th-pct">Persentase</th>
         </tr>
       </thead>
       <tbody>
         ${
           params.rows.length === 0
-            ? `<tr><td colspan="10" class="text-center">Tidak ada data santri.</td></tr>`
+            ? `<tr><td colspan="8" class="text-center">Tidak ada data santri.</td></tr>`
             : params.rows
                 .map(
                   (r, i) => `<tr>
                     <td class="text-center">${i + 1}</td>
-                    <td class="text-center">${escHtml(r.nis || '-')}</td>
                     <td class="font-bold">${escHtml(r.name)}</td>
                     <td class="text-center">${escHtml(r.className || '-')}</td>
-                    <td class="text-center">${escHtml(r.halaqah || '-')}</td>
-                    <td class="text-center font-bold">${r.present}</td>
-                    <td class="text-center">${r.sick}</td>
-                    <td class="text-center">${r.permission}</td>
-                    <td class="text-center">${r.alpha}</td>
-                    <td class="text-center font-bold">${r.percentage !== null ? `${r.percentage}%` : '-'}</td>
+                    <td class="td-hadir">${r.present}</td>
+                    <td class="td-sakit">${r.sick}</td>
+                    <td class="td-izin">${r.permission}</td>
+                    <td class="td-alpha">${r.alpha}</td>
+                    <td class="td-pct">${r.percentage !== null ? `${r.percentage}%` : '-'}</td>
                   </tr>`
                 )
                 .join('')
@@ -710,8 +849,8 @@ export function downloadStudentAttendanceWord(params: {
               <th style="width:26pt;">No</th>
               <th style="width:68pt;">Tanggal</th>
               <th style="width:58pt;">Jenis</th>
-              <th>Hafalan</th>
-              <th style="width:75pt;">Nilai / Predikat</th>
+              <th style="text-align:left;">Hafalan</th>
+              <th style="width:75pt;">Predikat</th>
             </tr>
           </thead>
           <tbody>
@@ -730,35 +869,55 @@ export function downloadStudentAttendanceWord(params: {
         </table>`
       : '';
 
+  // Blok tanda tangan persis seperti PDF ReportsView:
+  // - Laporan Absen Santri: 1 kolom kanan (Kabag Tahfiz Al Qur'an — Ma'had Darul Abror IBS)
+  // - Capaian Hafalan: 2 kolom (Mengetahui Kabag Tahfiz + Guru Halaqah)
+  const signatureHtml =
+    params.mode === 'hafalan_recap'
+      ? `<table class="sig-table">
+          <tr>
+            <td style="width:50%;">
+              <p class="sig-city">Mengetahui,</p>
+              <p style="margin:0;line-height:42pt;font-size:1pt;">&nbsp;</p>
+              <p class="sig-role" style="text-decoration:underline;">...................................</p>
+              <p class="sig-sub">Kabag Tahfiz Al Qur&#39;an</p>
+            </td>
+            <td style="width:50%;">
+              <p class="sig-city">Garut, ${escHtml(formatTodayIndo())}</p>
+              <p style="margin:0;line-height:42pt;font-size:1pt;">&nbsp;</p>
+              <p class="sig-role" style="text-decoration:underline;">${escHtml(params.teacherLabel || 'Guru Halaqah')}</p>
+              <p class="sig-sub">Guru Halaqah</p>
+            </td>
+          </tr>
+        </table>`
+      : `<table class="sig-table">
+          <tr>
+            <td style="width:58%;">&nbsp;</td>
+            <td style="width:42%;">
+              <p class="sig-city">Garut, ${escHtml(formatTodayIndo())}</p>
+              <p style="margin:0;line-height:36pt;font-size:1pt;">&nbsp;</p>
+              <p class="sig-role">Kabag Tahfiz Al Qur&#39;an</p>
+              <p class="sig-sub">Ma&#39;had Darul Abror IBS</p>
+            </td>
+          </tr>
+        </table>`;
+
   const bodyHtml = `
-    <p class="doc-title">${escHtml(docTitle)}</p>
-    <p class="doc-meta">${escHtml(params.periodLabel)}${params.filterSummary ? ' • ' + escHtml(params.filterSummary) : ''}${params.teacherLabel ? ' • Pembimbing: ' + escHtml(params.teacherLabel) : ''}</p>
+    <div class="doc-header">
+      <p class="doc-title">${escHtml(docTitle)}</p>
+      <p class="doc-period">${escHtml(params.periodLabel)}</p>
+      ${
+        params.teacherLabel || params.filterSummary
+          ? `<p class="doc-submeta">${params.teacherLabel ? `Ustadz/Halaqah: ${escHtml(params.teacherLabel)}` : ''}${params.teacherLabel && params.filterSummary ? ' &bull; ' : ''}${params.filterSummary ? escHtml(params.filterSummary) : ''}</p>`
+          : ''
+      }
+    </div>
     ${tableHtml}
     ${singleRecordsHtml}
-    <table class="sig-table">
-      <tr>
-        <td style="width:50%;">
-          <p>Mengetahui,</p>
-          <br/><br/><br/>
-          <p class="font-bold" style="text-decoration:underline;">...................................</p>
-          <p>Kabag Tahfiz Al Qur'an</p>
-        </td>
-        <td style="width:50%;">
-          <p>Garut, ${escHtml(formatTodayIndo())}</p>
-          <br/><br/><br/>
-          <p class="font-bold" style="text-decoration:underline;">${escHtml(params.teacherLabel || 'Guru Halaqah')}</p>
-          <p>Guru Halaqah</p>
-        </td>
-      </tr>
-    </table>`;
+    ${signatureHtml}`;
 
-  const html = buildWordShell(docTitle, bodyHtml);
-  const filePrefix = params.mode === 'hafalan_recap' ? 'Laporan_Tahfidz_Absensi_Santri' : 'Absensi_Santri';
-  triggerBlobDownload(
-    '\uFEFF' + html,
-    `${filePrefix}_${sanitizeSlug(params.periodLabel)}.doc`,
-    'application/msword;charset=utf-8'
-  );
+  const filePrefix = params.mode === 'hafalan_recap' ? 'Laporan_Tahfidz_Santri' : 'Laporan_Absensi_Santri';
+  await downloadWordDocumentWithLogo(docTitle, bodyHtml, `${filePrefix}_${sanitizeSlug(params.periodLabel)}.doc`);
 }
 
 export function downloadStudentAttendanceExcel(params: {
@@ -991,7 +1150,7 @@ export function downloadStudentAttendanceExcel(params: {
       : '';
 
   const xml = buildSpreadsheetWorkbook(sheet1Xml + sheet2Xml + sheet3Xml);
-  const filePrefix = params.mode === 'hafalan_recap' ? 'Laporan_Tahfidz_Absensi_Santri' : 'Absensi_Santri';
+  const filePrefix = params.mode === 'hafalan_recap' ? 'Laporan_Tahfidz_Santri' : 'Laporan_Absensi_Santri';
   triggerBlobDownload(
     '\uFEFF' + xml,
     `${filePrefix}_${sanitizeSlug(params.periodLabel)}.xls`,
@@ -1000,13 +1159,13 @@ export function downloadStudentAttendanceExcel(params: {
 }
 
 // ============================================================================
-// 3. DIRECT EXPORT DARI HALAMAN "ABSENSI SANTRI" & "ABSENSI GURU" (PDF / WORD / EXCEL)
+// 3. DIRECT EXPORT DARI MENU "ABSENSI SANTRI" & "ABSENSI GURU" (PDF / WORD / EXCEL)
 // ============================================================================
-export function exportDirectAttendanceFromMenu(params: {
+export async function exportDirectAttendanceFromMenu(params: {
   format: 'pdf' | 'word' | 'excel';
   scope: 'daily' | 'monthly';
   type: 'student' | 'teacher';
-  date: string; // YYYY-MM-DD
+  date: string;
   session: 'pagi' | 'malam';
   user: User;
   students: Student[];
@@ -1014,7 +1173,7 @@ export function exportDirectAttendanceFromMenu(params: {
   attendance: Attendance[];
   openRequests?: AttendanceOpenRequest[];
   searchQuery?: string;
-}): void {
+}): Promise<void> {
   const { format, scope, type, date, session, user, students, users, attendance, openRequests = [], searchQuery = '' } = params;
   const monthPrefix = (date || '').slice(0, 7);
   const [yStr, mStr] = monthPrefix.split('-');
@@ -1102,10 +1261,10 @@ export function exportDirectAttendanceFromMenu(params: {
         };
       });
 
-    const teacherLabel = user.role === 'teacher' ? user.name : 'Admin / Koordinator Tahfiz';
+    const teacherLabel = user.role === 'teacher' ? user.name : 'Semua Halaqah';
 
     if (format === 'word') {
-      downloadStudentAttendanceWord({
+      await downloadStudentAttendanceWord({
         periodLabel,
         mode: scope === 'daily' ? 'daily' : 'recap',
         teacherLabel,
@@ -1125,27 +1284,27 @@ export function exportDirectAttendanceFromMenu(params: {
       return;
     }
 
-    // PDF Vector Table (jsPDF)
+    const logoDataUrl = await getLogoPngDataUrl();
     generateDirectAttendancePdf({
+      logoDataUrl,
       docTitle: scope === 'daily' ? 'DAFTAR KEHADIRAN HARIAN SANTRI' : 'LAPORAN REKAPITULASI KEHADIRAN SANTRI',
       periodLabel,
+      subMeta: `Ustadz/Halaqah: ${teacherLabel}`,
       headers:
         scope === 'daily'
           ? ['No', 'NIS', 'Nama Santri', 'Kelas', 'Halaqah', 'Status']
-          : ['No', 'NIS', 'Nama Santri', 'Kelas', 'Halaqah', 'H', 'S', 'I', 'A', '%'],
+          : ['No', 'Nama Santri', 'Kelas', 'Hadir', 'Sakit', 'Izin', 'Alpha', 'Persentase'],
       colWidths:
         scope === 'daily'
           ? [10, 22, 68, 20, 35, 31]
-          : [10, 20, 62, 16, 30, 9, 9, 9, 9, 12],
+          : [11, 75, 20, 15, 15, 15, 15, 20],
       rows: rows.map((r, idx) =>
         scope === 'daily'
           ? [String(idx + 1), r.nis, r.name, r.className, r.halaqah, r.dailyStatus || 'Belum Absen']
           : [
               String(idx + 1),
-              r.nis,
               r.name,
               r.className,
-              r.halaqah,
               String(r.present),
               String(r.sick),
               String(r.permission),
@@ -1153,15 +1312,14 @@ export function exportDirectAttendanceFromMenu(params: {
               r.percentage !== null ? `${r.percentage}%` : '-'
             ]
       ),
-      signerLabel: teacherLabel,
-      fileName: `Absensi_Santri_${sanitizeSlug(periodLabel)}.pdf`
+      signerLabel: "Kabag Tahfiz Al Qur'an",
+      fileName: `Laporan_Absensi_Santri_${sanitizeSlug(periodLabel)}.pdf`
     });
     return;
   }
 
   // TEACHER ATTENDANCE
-  const visibleTeachers =
-    user.role === 'teacher' ? [user] : users.filter(u => u.role === 'teacher');
+  const visibleTeachers = user.role === 'teacher' ? [user] : users.filter(u => u.role === 'teacher');
 
   const teacherRows: TeacherAttendanceExportRow[] = visibleTeachers.map(t => {
     if (scope === 'daily') {
@@ -1200,7 +1358,7 @@ export function exportDirectAttendanceFromMenu(params: {
       const alpha = tAtt.filter(a => a.status === 'alpha').length;
       const total = present + sick + permission + alpha;
       const lateCount = openRequests.filter(
-        r => cleanSubId(r.teacherId) === cleanSubId(t.id) && r.status === 'approved' && (r.date || '').startsWith(monthPrefix)
+        r => cleanSubId(r.teacherId) === cleanSubId(t.id) && r.status === 'approved' && (aStartsWith(r.date, monthPrefix))
       ).length;
       return {
         id: t.id,
@@ -1254,11 +1412,11 @@ export function exportDirectAttendanceFromMenu(params: {
 
   const maxNote =
     scope === 'monthly'
-      ? '* Catatan: Persentase kehadiran dihitung berdasarkan target kehadiran maksimal (40 kali hadir per bulan).'
+      ? '* Catatan: Persentase kehadiran dihitung berdasarkan target kehadiran maksimal (40 kali hadir per bulan). Kehadiran di atas target dihitung 100%.'
       : undefined;
 
   if (format === 'word') {
-    downloadTeacherAttendanceWord({
+    await downloadTeacherAttendanceWord({
       periodLabel,
       mode: scope === 'daily' ? 'daily' : 'recap',
       maxAttendanceNote: maxNote,
@@ -1280,24 +1438,26 @@ export function exportDirectAttendanceFromMenu(params: {
     return;
   }
 
+  const logoDataUrl = await getLogoPngDataUrl();
   generateDirectAttendancePdf({
-    docTitle: scope === 'daily' ? 'DAFTAR KEHADIRAN HARIAN GURU HALAQAH' : 'LAPORAN REKAPITULASI KEHADIRAN GURU HALAQAH',
+    logoDataUrl,
+    docTitle: scope === 'daily' ? 'DAFTAR KEHADIRAN HARIAN GURU HALAQAH' : 'LAPORAN KEHADIRAN & REKAPITULASI GURU HALAQAH',
     periodLabel,
+    footnote: maxNote,
     headers:
       scope === 'daily'
         ? ['No', 'Nama Guru', 'Kontak', 'Status', 'Acc', 'Keterangan']
-        : ['No', 'Nama Guru', 'Kontak', 'H', 'S', 'I', 'A', 'Telat', '%'],
+        : ['No', 'Nama Guru', 'Hadir', 'Sakit', 'Izin', 'Alpha', 'Terlambat', 'Persentase'],
     colWidths:
       scope === 'daily'
         ? [10, 58, 32, 24, 24, 38]
-        : [10, 68, 34, 11, 11, 11, 11, 15, 15],
+        : [11, 77, 15, 15, 15, 15, 18, 20],
     rows: teacherRows.map((r, idx) =>
       scope === 'daily'
         ? [String(idx + 1), r.name, r.phone, r.dailyStatus || 'Belum Absen', r.approvalStatus || '-', r.lateReason || '-']
         : [
             String(idx + 1),
             r.name,
-            r.phone,
             String(r.present),
             String(r.sick),
             String(r.permission),
@@ -1307,13 +1467,20 @@ export function exportDirectAttendanceFromMenu(params: {
           ]
     ),
     signerLabel: "Kabag Tahfiz Al Qur'an",
-    fileName: `Absensi_Guru_${sanitizeSlug(periodLabel)}.pdf`
+    fileName: `Laporan_Absensi_Guru_${sanitizeSlug(periodLabel)}.pdf`
   });
 }
 
+function aStartsWith(val: string | undefined, prefix: string): boolean {
+  return Boolean(val && val.startsWith(prefix));
+}
+
 function generateDirectAttendancePdf(params: {
+  logoDataUrl?: string | null;
   docTitle: string;
   periodLabel: string;
+  subMeta?: string;
+  footnote?: string;
   headers: string[];
   colWidths: number[];
   rows: string[][];
@@ -1322,47 +1489,78 @@ function generateDirectAttendancePdf(params: {
 }): void {
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const marginX = 12;
-  let y = 16;
+  let y = 14;
 
   const drawHeader = (isFirstPage: boolean) => {
     if (isFirstPage) {
+      if (params.logoDataUrl) {
+        try {
+          pdf.addImage(params.logoDataUrl, 'PNG', marginX + 2, y - 2, 18, 18);
+        } catch {}
+      }
+      pdf.setTextColor(6, 78, 59);
       pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(14);
-      pdf.text('PONPES DARUL ABROR IBS', 105, y, { align: 'center' });
-      y += 5.5;
-      pdf.setFontSize(10);
-      pdf.text("Lajnah Tahfidz Al-Qur'an", 105, y, { align: 'center' });
-      y += 4.5;
-      pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(8);
-      pdf.text('Jl. Raya Samarang No.216, Mekarwangi, Kec. Tarogong Kaler, Kabupaten Garut, Jawa Barat 44151', 105, y, { align: 'center' });
-      y += 3.5;
-      pdf.setLineWidth(0.6);
-      pdf.line(marginX, y, 210 - marginX, y);
-      y += 7;
+      pdf.setFontSize(15);
+      pdf.text('PONPES DARUL ABROR IBS', 105, y + 4, { align: 'center' });
 
+      pdf.setTextColor(31, 41, 55);
+      pdf.setFontSize(9.5);
+      pdf.text("Lajnah Tahfidz Al-Qur'an", 105, y + 9, { align: 'center' });
+
+      pdf.setTextColor(107, 114, 128);
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(7.5);
+      pdf.text('Jl. Raya Samarang No.216, Mekarwangi, Kec. Tarogong Kaler, Kabupaten Garut, Jawa Barat 44151', 105, y + 13.5, { align: 'center' });
+
+      y += 18;
+      pdf.setDrawColor(31, 41, 55);
+      pdf.setLineWidth(0.7);
+      pdf.line(marginX, y, 210 - marginX, y);
+      pdf.setLineWidth(0.25);
+      pdf.line(marginX, y + 1, 210 - marginX, y + 1);
+      y += 8;
+
+      pdf.setTextColor(17, 24, 39);
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(11);
       pdf.text(params.docTitle, 105, y, { align: 'center' });
+      const titleWidth = pdf.getTextWidth(params.docTitle);
+      pdf.setLineWidth(0.35);
+      pdf.line(105 - titleWidth / 2, y + 1, 105 + titleWidth / 2, y + 1);
+
       y += 5;
+      pdf.setTextColor(55, 65, 81);
       pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(9);
+      pdf.setFontSize(8.8);
       pdf.text(params.periodLabel, 105, y, { align: 'center' });
+
+      if (params.subMeta) {
+        y += 4.2;
+        pdf.setFontSize(8);
+        pdf.setTextColor(107, 114, 128);
+        pdf.text(params.subMeta, 105, y, { align: 'center' });
+      }
       y += 6;
     }
 
     // Table Header
-    pdf.setFillColor(236, 253, 245);
-    pdf.setDrawColor(71, 85, 105);
+    pdf.setDrawColor(209, 213, 219);
     pdf.setLineWidth(0.25);
     let x = marginX;
-    const hHeight = 7.5;
+    const hHeight = 8;
     params.headers.forEach((h, i) => {
       const w = params.colWidths[i];
+      if (h === 'Hadir') pdf.setFillColor(240, 253, 244);
+      else if (h === 'Sakit' || h === 'Terlambat') pdf.setFillColor(255, 251, 235);
+      else if (h === 'Izin') pdf.setFillColor(240, 249, 255);
+      else if (h === 'Alpha') pdf.setFillColor(255, 241, 242);
+      else pdf.setFillColor(243, 244, 246);
+
       pdf.rect(x, y, w, hHeight, 'FD');
+      pdf.setTextColor(31, 41, 55);
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(8.2);
-      pdf.text(h, x + w / 2, y + 5, { align: 'center' });
+      pdf.text(h, x + w / 2, y + 5.2, { align: 'center' });
       x += w;
     });
     y += hHeight;
@@ -1370,14 +1568,14 @@ function generateDirectAttendancePdf(params: {
 
   drawHeader(true);
 
-  const rowHeight = 6.8;
+  const rowHeight = 7;
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(8);
 
   if (params.rows.length === 0) {
     const totalW = params.colWidths.reduce((a, b) => a + b, 0);
     pdf.rect(marginX, y, totalW, rowHeight);
-    pdf.text('Tidak ada data.', 105, y + 4.5, { align: 'center' });
+    pdf.text('Tidak ada data.', 105, y + 4.6, { align: 'center' });
     y += rowHeight;
   } else {
     for (const row of params.rows) {
@@ -1391,14 +1589,31 @@ function generateDirectAttendancePdf(params: {
       let x = marginX;
       row.forEach((cell, i) => {
         const w = params.colWidths[i];
-        pdf.rect(x, y, w, rowHeight);
+        const colName = params.headers[i];
+        if (colName === 'Hadir') pdf.setFillColor(240, 253, 244);
+        else if (colName === 'Sakit' || colName === 'Terlambat') pdf.setFillColor(255, 251, 235);
+        else if (colName === 'Izin') pdf.setFillColor(240, 249, 255);
+        else if (colName === 'Alpha') pdf.setFillColor(255, 241, 242);
+        else if (colName === 'Persentase') pdf.setFillColor(238, 242, 255);
+        else pdf.setFillColor(255, 255, 255);
+
+        pdf.setDrawColor(209, 213, 219);
+        pdf.rect(x, y, w, rowHeight, 'FD');
+        pdf.setTextColor(31, 41, 55);
+
         const text = String(cell ?? '-');
         const truncated = text.length > Math.floor(w / 1.85) ? text.slice(0, Math.max(4, Math.floor(w / 1.85) - 1)) + '…' : text;
-        const isLeftAlign = i === 1 && params.headers[1]?.startsWith('Nama') || (i === 2 && params.headers[2]?.startsWith('Nama')) || params.headers[i] === 'Keterangan';
-        if (isLeftAlign) {
-          pdf.text(truncated, x + 1.8, y + 4.5);
+        const isLeftAlign = colName?.startsWith('Nama') || colName === 'Keterangan';
+        if (colName === 'Hadir' || colName === 'Persentase' || colName === 'Terlambat' || colName?.startsWith('Nama')) {
+          pdf.setFont('helvetica', colName?.startsWith('Nama') ? 'normal' : 'bold');
         } else {
-          pdf.text(truncated, x + w / 2, y + 4.5, { align: 'center' });
+          pdf.setFont('helvetica', 'normal');
+        }
+
+        if (isLeftAlign) {
+          pdf.text(truncated, x + 2, y + 4.6);
+        } else {
+          pdf.text(truncated, x + w / 2, y + 4.6, { align: 'center' });
         }
         x += w;
       });
@@ -1406,21 +1621,34 @@ function generateDirectAttendancePdf(params: {
     }
   }
 
+  if (params.footnote) {
+    y += 4.5;
+    pdf.setFont('helvetica', 'italic');
+    pdf.setFontSize(7.2);
+    pdf.setTextColor(107, 114, 128);
+    pdf.text(params.footnote, marginX, y);
+  }
+
   if (y + 32 > 282) {
     pdf.addPage('a4', 'p');
     y = 20;
   } else {
-    y += 10;
+    y += 12;
   }
 
-  pdf.setFontSize(8.5);
-  pdf.text(`Garut, ${formatTodayIndo()}`, 165, y, { align: 'center' });
-  y += 16;
-  pdf.setFont('helvetica', 'bold');
-  pdf.text(params.signerLabel, 165, y, { align: 'center' });
-  y += 4.5;
+  pdf.setTextColor(75, 85, 99);
   pdf.setFont('helvetica', 'normal');
-  pdf.text("Ma'had Darul Abror IBS", 165, y, { align: 'center' });
+  pdf.setFontSize(8.8);
+  pdf.text(`Garut, ${formatTodayIndo()}`, 162, y, { align: 'center' });
+  y += 16;
+  pdf.setTextColor(31, 41, 55);
+  pdf.setFont('helvetica', 'bold');
+  pdf.text(params.signerLabel, 162, y, { align: 'center' });
+  y += 4.5;
+  pdf.setTextColor(107, 114, 128);
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(8);
+  pdf.text("Ma'had Darul Abror IBS", 162, y, { align: 'center' });
 
   pdf.save(params.fileName);
 }

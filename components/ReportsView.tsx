@@ -592,25 +592,32 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user, students, records, user
     };
   };
 
-  const handleDownloadWord = () => {
-    const payload = buildReportExportPayload();
-    if (payload.kind === 'teacher') {
-      downloadTeacherAttendanceWord({
-        periodLabel,
-        mode: 'recap',
-        maxAttendanceNote: payload.maxAttendanceNote,
-        rows: payload.rows,
-        lateDetails: payload.lateDetails
-      });
-    } else {
-      downloadStudentAttendanceWord({
-        periodLabel,
-        mode: payload.mode,
-        teacherLabel: user.role === 'teacher' ? user.name : teacherName,
-        filterSummary: payload.filterSummary,
-        rows: payload.rows,
-        singleStudentRecords: payload.singleStudentRecords
-      });
+  const [isWordExporting, setIsWordExporting] = useState(false);
+
+  const handleDownloadWord = async () => {
+    setIsWordExporting(true);
+    try {
+      const payload = buildReportExportPayload();
+      if (payload.kind === 'teacher') {
+        await downloadTeacherAttendanceWord({
+          periodLabel,
+          mode: 'recap',
+          maxAttendanceNote: payload.maxAttendanceNote,
+          rows: payload.rows,
+          lateDetails: payload.lateDetails
+        });
+      } else {
+        await downloadStudentAttendanceWord({
+          periodLabel,
+          mode: payload.mode,
+          teacherLabel: user.role === 'teacher' ? user.name : teacherName,
+          filterSummary: payload.filterSummary,
+          rows: payload.rows,
+          singleStudentRecords: payload.singleStudentRecords
+        });
+      }
+    } finally {
+      setIsWordExporting(false);
     }
   };
 
@@ -1628,12 +1635,12 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user, students, records, user
                  </button>
                  <button 
                     onClick={handleDownloadWord}
-                    disabled={isExporting || isBulkExporting}
+                    disabled={isExporting || isBulkExporting || isWordExporting}
                     className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-colors shadow font-medium text-sm disabled:opacity-50"
-                    title="Unduh dokumen Microsoft Word (.doc)"
+                    title="Unduh dokumen Microsoft Word (.doc) lengkap dengan Logo & Kop Resmi"
                  >
                     <FileText size={16} />
-                    Unduh Word
+                    {isWordExporting ? 'Membuat Word...' : 'Unduh Word'}
                  </button>
                  <button 
                     onClick={handleDownloadExcel}
