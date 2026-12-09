@@ -445,7 +445,8 @@ const App: React.FC = () => {
         'uts_execution', 'uas_execution', 'remedial_execution', 'uts_recap', 'uas_recap',
         'semester_recap', 'final_recap', 'exam', 'reports', 'halaqah_reports', 'tutorial', 'profile', 'ziyadah', 'murojaah',
         'tahsin_dashboard', 'tahsin_periods', 'tahsin_execution', 'tahsin_remedial', 'tahsin_reports',
-        'za_dashboard', 'za_execution', 'za_monitoring', 'za_reports'
+        'za_dashboard', 'za_execution', 'za_monitoring', 'za_reports',
+        'ukj_scores'
       ];
       const sharedAllowedTabs = !zaAccess.loaded || zaAccess.canShowMenu
         ? ['uas_execution', 'za_execution']
