@@ -434,7 +434,7 @@ const App: React.FC = () => {
             : [];
       const teacherTabs = [
         'dashboard', 'ziyadah', 'murojaah', 'attendance_student', 'material_preparation',
-        'uts_execution', 'uas_execution', 'remedial_execution',
+        'uts_execution', 'uas_execution', 'remedial_execution', 'final_recap', 'ukj_scores',
         'exam', 'reports', 'attendance_self', 'profile', 'mushaf_digital',
         'tahsin_execution', 'tahsin_remedial', 'tahsin_reports',
         ...teacherZaTabs
@@ -1254,7 +1254,7 @@ const App: React.FC = () => {
           <SemesterRecapView user={user!} />
         );
       case 'final_recap':
-        if (user!.role !== 'admin') {
+        if (user!.role !== 'admin' && user!.role !== 'teacher') {
           return <Dashboard user={user!} students={students} records={records} exams={exams} connectionError={connectionError} onNavigate={setActiveTab} />;
         }
         return (
@@ -1356,7 +1356,7 @@ const App: React.FC = () => {
           />
         );
       case 'ukj_scores':
-        if (user!.role !== 'admin') {
+        if (user!.role !== 'admin' && user!.role !== 'teacher') {
           return <Dashboard user={user!} students={students} records={records} exams={exams} connectionError={connectionError} onNavigate={setActiveTab} />;
         }
         return <UkjScoresView user={user!} students={students} />;

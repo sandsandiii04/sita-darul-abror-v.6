@@ -6993,12 +6993,80 @@ export const api = {
     userOverride?: User | null
   ): Promise<FinalSemesterRecapResponse> {
     const u = userOverride || getLoggedUser();
-    if (!u || u.role !== 'admin') {
-      return { success: false, message: 'Akses ditolak: Hanya Admin yang berhak mengakses rekap final evaluasi semester.' };
+    if (!u || (u.role !== 'admin' && u.role !== 'teacher')) {
+      return { success: false, message: 'Akses ditolak: Hanya Admin atau Guru Halaqah yang berhak mengakses rekap nilai akhir semester.' };
     }
 
     if (supabase) {
       try {
+        if (u.role === 'teacher') {
+          const [termsRes, periodsRes, teacherMetaRes] = await Promise.all([
+            this.getAcademicTerms(u),
+            this.getExamPeriods(u),
+            supabase.rpc('get_teacher_final_recap_data_secure', {
+              p_username: u.username,
+              p_password: u.sessionToken || u.password,
+              p_uts_period_id: null,
+              p_uas_period_id: null
+            })
+          ]);
+
+          if (teacherMetaRes.error) {
+            return {
+              success: false,
+              message: teacherMetaRes.error.message || 'Gagal memuat konfigurasi rekap nilai akhir guru.'
+            };
+          }
+          if (!teacherMetaRes.data?.success) {
+            return {
+              success: false,
+              message: teacherMetaRes.data?.message || 'Gagal memuat konfigurasi rekap nilai akhir guru.'
+            };
+          }
+
+          const pair = resolveSemesterPeriodPair({
+            academicTermId: params.academicTermId,
+            configId: params.configId,
+            utsPeriodId: params.utsPeriodId,
+            uasPeriodId: params.uasPeriodId,
+            allTerms: termsRes.data || [],
+            allPeriods: periodsRes.data || [],
+            allConfigs: teacherMetaRes.data.configs || []
+          });
+
+          if (!pair.success) {
+            return { success: false, message: pair.message };
+          }
+
+          const teacherDataRes = await supabase.rpc('get_teacher_final_recap_data_secure', {
+            p_username: u.username,
+            p_password: u.sessionToken || u.password,
+            p_uts_period_id: pair.utsPeriod.id,
+            p_uas_period_id: pair.uasPeriod.id
+          });
+
+          if (teacherDataRes.error || !teacherDataRes.data?.success) {
+            return {
+              success: false,
+              message:
+                teacherDataRes.error?.message ||
+                teacherDataRes.data?.message ||
+                'Gagal memuat data rekap nilai akhir santri binaan.'
+            };
+          }
+
+          return buildSemesterFinalRecapFromLiveData({
+            pair,
+            utsStudents: teacherDataRes.data.utsStudents || [],
+            uasStudents: teacherDataRes.data.uasStudents || [],
+            uasRawSessions: teacherDataRes.data.uasSessions || [],
+            remedialStudents: teacherDataRes.data.remedialStudents || [],
+            classFilter: params.class,
+            statusFilter: params.status,
+            searchFilter: params.search
+          });
+        }
+
         const [termsRes, periodsRes, configsRes] = await Promise.all([
           this.getAcademicTerms(u),
           this.getExamPeriods(u),
@@ -7089,8 +7157,8 @@ export const api = {
     userOverride?: User | null
   ): Promise<StudentEvaluationHistoryResponse> {
     const u = userOverride || getLoggedUser();
-    if (!u || u.role !== 'admin') {
-      return { success: false, message: 'Akses ditolak: Hanya Admin yang berhak melihat detail riwayat evaluasi santri.' };
+    if (!u || (u.role !== 'admin' && u.role !== 'teacher')) {
+      return { success: false, message: 'Akses ditolak: Hanya Admin atau Guru Halaqah yang berhak melihat detail riwayat evaluasi santri.' };
     }
 
     if (supabase) {

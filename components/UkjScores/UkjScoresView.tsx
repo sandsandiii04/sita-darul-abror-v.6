@@ -132,8 +132,11 @@ export const UkjScoresView: React.FC<UkjScoresViewProps> = ({ user, students }) 
     setLoading(false);
   };
 
+  const isAdmin = user?.role === 'admin';
+  const isTeacher = user?.role === 'teacher';
+
   useEffect(() => {
-    if (user?.role === 'admin') {
+    if (isAdmin || isTeacher) {
       loadMatrix();
     }
   }, [user?.id, user?.role]);
@@ -148,20 +151,28 @@ export const UkjScoresView: React.FC<UkjScoresViewProps> = ({ user, students }) 
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
-  // Guard Admin Only
-  if (user?.role !== 'admin') {
+  // Guard Admin & Guru Halaqah Only
+  if (!isAdmin && !isTeacher) {
     return (
       <div className="bg-white rounded-3xl border border-rose-100 p-8 text-center max-w-lg mx-auto mt-10 shadow-sm">
         <div className="w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-4">
           <AlertCircle size={28} />
         </div>
-        <h2 className="text-lg font-extrabold text-slate-800">Akses Khusus Admin</h2>
+        <h2 className="text-lg font-extrabold text-slate-800">Akses Terbatas</h2>
         <p className="text-sm text-slate-500 mt-1">
-          Modul Data Nilai UKJ saat ini hanya dapat diakses oleh Administrator.
+          Modul Data Nilai UKJ hanya dapat diakses oleh Administrator dan Guru Halaqah.
         </p>
       </div>
     );
   }
+
+  // Scope santri: Guru Halaqah hanya melihat santri binaannya sendiri
+  const scopedStudents = useMemo(() => {
+    if (isTeacher) {
+      return students.filter(s => s.teacherId === user.id);
+    }
+    return students;
+  }, [students, isTeacher, user?.id]);
 
   // Lookup maps
   const scoreLookup = useMemo(() => {
@@ -183,21 +194,21 @@ export const UkjScoresView: React.FC<UkjScoresViewProps> = ({ user, students }) 
   // Distinct classes & halaqah from SITA students
   const availableClasses = useMemo(() => {
     const set = new Set<string>();
-    students.forEach(s => {
+    scopedStudents.forEach(s => {
       if (!s.class) return;
       if (selectedGrade !== 'all' && extractGradeLevel(s.class) !== selectedGrade) return;
       set.add(s.class);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
-  }, [students, selectedGrade]);
+  }, [scopedStudents, selectedGrade]);
 
   const availableHalaqahs = useMemo(() => {
     const set = new Set<string>();
-    students.forEach(s => {
+    scopedStudents.forEach(s => {
       if (s.halaqah) set.add(s.halaqah);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
-  }, [students]);
+  }, [scopedStudents]);
 
   // Reset specific class if grade changes and class no longer fits
   useEffect(() => {
@@ -209,7 +220,7 @@ export const UkjScoresView: React.FC<UkjScoresViewProps> = ({ user, students }) 
   // Precompute student stats
   const studentStatsMap = useMemo(() => {
     const map = new Map<string, { juzCount: number; average: number | null }>();
-    for (const st of students) {
+    for (const st of scopedStudents) {
       let sum = 0;
       let count = 0;
       for (const col of columns) {
@@ -225,12 +236,12 @@ export const UkjScoresView: React.FC<UkjScoresViewProps> = ({ user, students }) 
       });
     }
     return map;
-  }, [students, columns, scoreLookup]);
+  }, [scopedStudents, columns, scoreLookup]);
 
   // Filtered & sorted students (always follows live SITA students)
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return students
+    return scopedStudents
       .filter(st => {
         if (selectedGrade !== 'all' && extractGradeLevel(st.class) !== selectedGrade) return false;
         if (selectedClass !== 'all' && st.class !== selectedClass) return false;
@@ -255,7 +266,7 @@ export const UkjScoresView: React.FC<UkjScoresViewProps> = ({ user, students }) 
         if (clsCmp !== 0) return clsCmp;
         return a.name.localeCompare(b.name, 'id');
       });
-  }, [students, selectedGrade, selectedClass, selectedHalaqah, scoreFilter, searchQuery, studentStatsMap]);
+  }, [scopedStudents, selectedGrade, selectedClass, selectedHalaqah, scoreFilter, searchQuery, studentStatsMap]);
 
   // Summary cards for current filter
   const summaryStats = useMemo(() => {
@@ -692,76 +703,82 @@ export const UkjScoresView: React.FC<UkjScoresViewProps> = ({ user, students }) 
                   Data Nilai UKJ
                 </h1>
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  <ShieldCheck size={12} /> Khusus Admin
+                  <ShieldCheck size={12} /> {isAdmin ? 'Khusus Admin' : 'Santri Binaan Anda • Lihat Saja'}
                 </span>
               </div>
               <p className="text-xs md:text-sm text-slate-500 mt-0.5">
-                Ujian Kenaikan Juz — Daftar santri otomatis mengikuti Data Master SITA. Klik sel untuk mengubah nilai secara langsung.
+                {isAdmin
+                  ? 'Ujian Kenaikan Juz — Daftar santri otomatis mengikuti Data Master SITA. Klik sel untuk mengubah nilai secara langsung.'
+                  : 'Ujian Kenaikan Juz — Menampilkan data nilai UKJ khusus santri binaan halaqah Anda (mode lihat saja).'}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowColumnModal(true)}
-              disabled={migrationPending || loading}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors disabled:opacity-50"
-            >
-              <Columns size={15} />
-              <span>Kelola Kolom ({columns.length})</span>
-            </button>
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowColumnModal(true)}
+                  disabled={migrationPending || loading}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors disabled:opacity-50"
+                >
+                  <Columns size={15} />
+                  <span>Kelola Kolom ({columns.length})</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={openImportModal}
-              disabled={migrationPending || loading}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-colors disabled:opacity-50"
-            >
-              <Upload size={15} />
-              <span>Impor Data Excel Awal</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={openImportModal}
+                  disabled={migrationPending || loading}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-colors disabled:opacity-50"
+                >
+                  <Upload size={15} />
+                  <span>Impor Data Excel Awal</span>
+                </button>
 
-            {/* Export Dropdown */}
-            <div className="relative" ref={exportMenuRef}>
-              <button
-                type="button"
-                onClick={() => setShowExportMenu(prev => !prev)}
-                disabled={migrationPending || loading || exporting !== null}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm shadow-emerald-600/20 transition-colors disabled:opacity-50"
-              >
-                {exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
-                <span>Unduh</span>
-              </button>
-              {showExportMenu && (
-                <div className="absolute right-0 mt-2 w-52 bg-white rounded-2xl shadow-xl border border-slate-200 py-1.5 z-40 animate-fade-in">
+                {/* Export Dropdown */}
+                <div className="relative" ref={exportMenuRef}>
                   <button
                     type="button"
-                    onClick={() => handleExport('pdf')}
-                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 flex items-center gap-2.5"
+                    onClick={() => setShowExportMenu(prev => !prev)}
+                    disabled={migrationPending || loading || exporting !== null}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm shadow-emerald-600/20 transition-colors disabled:opacity-50"
                   >
-                    <FileText size={15} className="text-rose-500" />
-                    <span>PDF (Siap Cetak)</span>
+                    {exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+                    <span>Unduh</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleExport('word')}
-                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 flex items-center gap-2.5"
-                  >
-                    <FileText size={15} className="text-blue-600" />
-                    <span>Word (.doc) + Logo</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleExport('excel')}
-                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 flex items-center gap-2.5"
-                  >
-                    <FileSpreadsheet size={15} className="text-emerald-600" />
-                    <span>Excel (.xls)</span>
-                  </button>
+                  {showExportMenu && (
+                    <div className="absolute right-0 mt-2 w-52 bg-white rounded-2xl shadow-xl border border-slate-200 py-1.5 z-40 animate-fade-in">
+                      <button
+                        type="button"
+                        onClick={() => handleExport('pdf')}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 flex items-center gap-2.5"
+                      >
+                        <FileText size={15} className="text-rose-500" />
+                        <span>PDF (Siap Cetak)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExport('word')}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 flex items-center gap-2.5"
+                      >
+                        <FileText size={15} className="text-blue-600" />
+                        <span>Word (.doc) + Logo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExport('excel')}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 flex items-center gap-2.5"
+                      >
+                        <FileSpreadsheet size={15} className="text-emerald-600" />
+                        <span>Excel (.xls)</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              </>
+            )}
 
             <button
               type="button"
@@ -900,7 +917,15 @@ export const UkjScoresView: React.FC<UkjScoresViewProps> = ({ user, students }) 
       <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div className="px-4 py-2.5 bg-slate-50/80 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
           <span>
-            💡 <strong>Tips:</strong> Klik sel untuk input/edit cepat (kosongkan lalu Enter untuk hapus). Klik kanan sel (atau ikon catatan) untuk menambah catatan/hapus.
+            {isAdmin ? (
+              <>
+                💡 <strong>Tips:</strong> Klik sel untuk input/edit cepat (kosongkan lalu Enter untuk hapus). Klik kanan sel (atau ikon catatan) untuk menambah catatan/hapus.
+              </>
+            ) : (
+              <>
+                👁️ <strong>Mode Lihat Saja:</strong> Menampilkan nilai UKJ khusus santri binaan halaqah Anda.
+              </>
+            )}
           </span>
           <span className="font-semibold text-slate-600">
             {filteredStudents.length} santri &times; {columns.length} kolom
@@ -985,22 +1010,27 @@ export const UkjScoresView: React.FC<UkjScoresViewProps> = ({ user, students }) 
                             <td
                               key={col.id}
                               onClick={() => {
-                                if (!migrationPending && !isEditing && !isSaving) {
+                                if (isAdmin && !migrationPending && !isEditing && !isSaving) {
                                   startInlineEdit(st.id, col.id);
                                 }
                               }}
                               onContextMenu={e => {
+                                if (!isAdmin) return;
                                 e.preventDefault();
                                 if (!migrationPending) openDetailModal(st, col);
                               }}
                               title={
                                 sc?.note
-                                  ? `Nilai: ${formatScoreDisplay(sc.score)} | Catatan: ${sc.note} (Klik kanan untuk detail)`
-                                  : 'Klik untuk isi/edit nilai, klik kanan untuk catatan/hapus'
+                                  ? `Nilai: ${formatScoreDisplay(sc.score)} | Catatan: ${sc.note}${isAdmin ? ' (Klik kanan untuk detail)' : ''}`
+                                  : isAdmin
+                                    ? 'Klik untuk isi/edit nilai, klik kanan untuk catatan/hapus'
+                                    : sc
+                                      ? `Nilai ${col.label}: ${formatScoreDisplay(sc.score)}`
+                                      : 'Belum ada nilai'
                               }
-                              className="border-r border-slate-100 p-1 text-center cursor-pointer relative select-none"
+                              className={`border-r border-slate-100 p-1 text-center relative select-none ${isAdmin ? 'cursor-pointer' : 'cursor-default'}`}
                             >
-                              {isEditing ? (
+                              {isAdmin && isEditing ? (
                                 <input
                                   type="text"
                                   inputMode="decimal"
@@ -1035,15 +1065,15 @@ export const UkjScoresView: React.FC<UkjScoresViewProps> = ({ user, students }) 
                                       type="button"
                                       onClick={e => {
                                         e.stopPropagation();
-                                        openDetailModal(st, col);
+                                        if (isAdmin) openDetailModal(st, col);
                                       }}
                                       title={`Catatan: ${sc.note}`}
-                                      className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white"
+                                      className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white ${isAdmin ? 'cursor-pointer' : 'cursor-default'}`}
                                     />
                                   )}
                                 </div>
                               ) : (
-                                <div className="h-7 rounded-lg hover:bg-slate-100/80 transition-colors" />
+                                <div className={`h-7 rounded-lg ${isAdmin ? 'hover:bg-slate-100/80 transition-colors' : ''}`} />
                               )}
                             </td>
                           );

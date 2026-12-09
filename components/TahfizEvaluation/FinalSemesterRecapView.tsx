@@ -250,13 +250,15 @@ export const FinalSemesterRecapView: React.FC<FinalSemesterRecapViewProps> = ({ 
           <div className="space-y-2">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-500/20 text-teal-200 text-xs font-semibold border border-teal-400/30">
               <ShieldCheck className="w-3.5 h-3.5" />
-              Rekapitulasi Final & Monitoring
+              {user.role === 'teacher' ? 'Rekap Nilai Akhir • Santri Binaan Halaqah Anda' : 'Rekapitulasi Final & Monitoring'}
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
               Rekap Nilai Tahfiz Semester
             </h1>
             <p className="text-sm text-teal-100 max-w-2xl leading-relaxed">
-              Pusat monitoring otoritatif evaluasi semester tahfiz Al-Qur'an. Menyatukan nilai asli UTS & UAS, riwayat remedial, nilai efektif, dan status kelulusan akhir secara terpadu.
+              {user.role === 'teacher'
+                ? 'Menampilkan rekapitulasi nilai asli UTS & UAS, riwayat remedial, nilai efektif, dan status kelulusan akhir khusus santri binaan halaqah Anda.'
+                : "Pusat monitoring otoritatif evaluasi semester tahfiz Al-Qur'an. Menyatukan nilai asli UTS & UAS, riwayat remedial, nilai efektif, dan status kelulusan akhir secara terpadu."}
             </p>
           </div>
 
