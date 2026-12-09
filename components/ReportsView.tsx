@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { User, Student, TahfidzRecord, Grade, Attendance, AttendanceOpenRequest } from '../types';
+import { api } from '../api';
 import { Printer, Calendar, FileText, ChevronLeft, ChevronRight, Filter, Users, UserCheck, AlertTriangle, Download, Trash2, Layers, FileSpreadsheet } from 'lucide-react';
 import { LOGO_URL, getLocalMonthString } from '../constants';
 import html2canvas from 'html2canvas';
@@ -31,7 +32,7 @@ interface ReportsViewProps {
 type Period = 'weekly' | 'monthly' | 'semester' | 'yearly';
 type ReportType = 'student' | 'teacher' | 'halaqah';
 
-const ReportsView: React.FC<ReportsViewProps> = ({ user, students, records, users, attendance, openRequests = [], onDeleteOpenRequest, initialReportType }) => {
+const ReportsView: React.FC<ReportsViewProps> = ({ user, students, records, users, attendance: propAttendance, openRequests = [], onDeleteOpenRequest, initialReportType }) => {
   const [period, setPeriod] = useState<Period>('monthly');
   const [reportType, setReportType] = useState<ReportType>(initialReportType || 'student');
   const [studentTab, setStudentTab] = useState<'hafalan' | 'absen'>('hafalan');
@@ -112,6 +113,62 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user, students, records, user
     endDate = new Date(selectedYear, 11, 31, 23, 59, 59); // Dec 31st
     periodLabel = `Tahun ${selectedYear}`;
   }
+
+  // Muat data absensi historis lengkap sesuai rentang periode (agar Semesteran Jul-Des, Jan-Jun, bulan lama, dan Tahunan lengkap untuk semua guru & admin)
+  const fmtYmd = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const rangeStartStr = fmtYmd(startDate);
+  const rangeEndStr = fmtYmd(endDate);
+  const [rangeAttendance, setRangeAttendance] = useState<Attendance[]>([]);
+  const [isLoadingRangeAttendance, setIsLoadingRangeAttendance] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - 28);
+    const needsFullRangeFetch =
+      period === 'semester' ||
+      period === 'yearly' ||
+      startDate < cutoff;
+
+    if (!needsFullRangeFetch) {
+      setRangeAttendance([]);
+      setIsLoadingRangeAttendance(false);
+      return;
+    }
+
+    setIsLoadingRangeAttendance(true);
+    api
+      .getAttendanceByRange(rangeStartStr, rangeEndStr, user)
+      .then(res => {
+        if (!cancelled && res.success && res.attendance) {
+          setRangeAttendance(res.attendance);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingRangeAttendance(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [rangeStartStr, rangeEndStr, period, user?.id, user?.role]);
+
+  const attendance = useMemo(() => {
+    if (rangeAttendance.length === 0) return propAttendance;
+    const map = new Map<string, Attendance>();
+    rangeAttendance.forEach(a => {
+      const uid = String(a.userId || '').split(' | ')[0].trim();
+      const key = a.id || `${uid}_${a.date}_${a.session}_${a.type}`;
+      map.set(key, { ...a, userId: uid });
+    });
+    propAttendance.forEach(a => {
+      const uid = String(a.userId || '').split(' | ')[0].trim();
+      const key = a.id || `${uid}_${a.date}_${a.session}_${a.type}`;
+      map.set(key, { ...a, userId: uid });
+    });
+    return Array.from(map.values());
+  }, [propAttendance, rangeAttendance]);
 
   // Filter Students List
   let myStudents: Student[] = [];
@@ -1881,6 +1938,11 @@ const ReportsView: React.FC<ReportsViewProps> = ({ user, students, records, user
           >
             <Calendar size={14} /> Laporan Absen
           </button>
+          {isLoadingRangeAttendance && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold">
+              Memuat absensi lengkap ({periodLabel})...
+            </span>
+          )}
         </div>
       )}
 

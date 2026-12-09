@@ -1266,6 +1266,41 @@ export const api = {
     }
   },
 
+  async getAttendanceByRange(
+    startDate: string,
+    endDate: string,
+    userOverride?: User | null
+  ): Promise<{ success: boolean; attendance?: Attendance[]; message?: string }> {
+    const u = userOverride || getLoggedUser();
+    if (!u || !supabase) {
+      return { success: false, message: 'Koneksi Supabase atau sesi pengguna tidak tersedia.' };
+    }
+    try {
+      const { data, error } = await supabase.rpc('get_attendance_by_range_secure', {
+        p_username: u.username,
+        p_password: u.sessionToken || u.password,
+        p_start_date: startDate,
+        p_end_date: endDate
+      });
+      if (error) {
+        return { success: false, message: error.message || 'Gagal memuat data absensi rentang tanggal.' };
+      }
+      if (!data?.success) {
+        return { success: false, message: data?.message || 'Gagal memuat data absensi rentang tanggal.' };
+      }
+      const mapped = ((data.attendance || []) as any[]).map(row => {
+        const a = mapAttendanceFromDb(row);
+        return {
+          ...a,
+          userId: String(a.userId || '').split(' | ')[0].trim()
+        };
+      });
+      return { success: true, attendance: mapped };
+    } catch (e: any) {
+      return { success: false, message: e?.message || 'Gagal memuat data absensi rentang tanggal.' };
+    }
+  },
+
   // ================= BANK SOAL TAHFIZ API =================
   // ================= BANK SOAL TAHFIZ API (HARDENED) =================
   // Local storage is strictly for cache & recovery drafts, NOT an alternative permanent save.
