@@ -28,6 +28,7 @@ import { TahsinPelaksanaanView } from './components/TahsinEvaluation/TahsinPelak
 import { TahsinRemedialView } from './components/TahsinEvaluation/TahsinRemedialView';
 import { TahsinReportsView } from './components/TahsinEvaluation/TahsinReportsView';
 import { ZiyadahAccelContainerView } from './components/ZiyadahAcceleration/ZiyadahAccelContainerView';
+import { UkjScoresView } from './components/UkjScores/UkjScoresView';
 import { ziyadahAccelService } from './services/ziyadahAccelService';
 import { User as UserIcon, Lock, AlertCircle, ArrowRight, CheckCircle2, XCircle, Loader2, WifiOff, Camera, X, Sun, Moon, Check, Wifi, RefreshCw, AlertTriangle } from 'lucide-react';
 import QRScanner from './components/QRScanner';
@@ -796,7 +797,7 @@ const App: React.FC = () => {
           'uts_execution', 'uas_execution', 'remedial_execution', 
           'material_preparation', 'evaluation_periods', 
           'uts_recap', 'uas_recap', 'semester_recap', 'final_recap',
-          'tahsin_execution', 'tahsin_remedial'
+          'tahsin_execution', 'tahsin_remedial', 'ukj_scores'
         ].includes(currentTab);
 
         if (isSilent && isExamMode) {
@@ -1353,6 +1354,11 @@ const App: React.FC = () => {
             onAccessContextChanged={() => refreshZaAccess(user)}
           />
         );
+      case 'ukj_scores':
+        if (user!.role !== 'admin') {
+          return <Dashboard user={user!} students={students} records={records} exams={exams} connectionError={connectionError} onNavigate={setActiveTab} />;
+        }
+        return <UkjScoresView user={user!} students={students} />;
       case 'exam': return <ExamView user={user!} students={students} exams={exams} onAddExam={handleAddExam} onDeleteExam={handleDeleteExam} />;
       case 'profile': return <ProfileSettings user={user!} onUpdateUser={(d) => { const updated = {...user!, ...d}; setUser(updated); api.send('updateUser', updated); }} />;
       case 'tutorial': return <TutorialGuide />;

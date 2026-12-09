@@ -24,7 +24,8 @@ import {
   ClipboardCheck,
   Layers,
   Sparkles,
-  Table
+  Table,
+  FileSpreadsheet
 } from 'lucide-react';
 
 interface LayoutProps {
@@ -138,6 +139,7 @@ const Layout: React.FC<LayoutProps> = ({ user, onLogout, activeTab, onTabChange,
       { id: 'za_execution', label: 'Input Penguji', icon: ClipboardCheck, section: 'Ziyadah Akselerasi', isSubItem: true },
       { id: 'za_monitoring', label: 'Monitoring Matriks', icon: Table, section: 'Ziyadah Akselerasi', isSubItem: true },
       { id: 'za_reports', label: 'Laporan & Arsip', icon: FileText, section: 'Ziyadah Akselerasi', isSubItem: true },
+      { id: 'ukj_scores', label: 'Data Nilai UKJ', icon: FileSpreadsheet },
       { id: 'reports', label: 'Laporan', icon: FileText },
       { id: 'halaqah_reports', label: 'Perkembangan Halaqah', icon: Layers },
       { id: 'tutorial', label: 'Panduan Sistem', icon: HelpCircle },

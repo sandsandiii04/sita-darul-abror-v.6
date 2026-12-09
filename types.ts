@@ -2033,3 +2033,40 @@ export interface ZiyadahAccelWorkspaceData {
   auditLogs: ZiyadahAccelAuditLog[];
 }
 
+
+
+// ============================================================================
+// MODUL DATA NILAI UKJ TYPES (ADMIN-ONLY, ADDITIVE & TERISOLASI)
+// ============================================================================
+
+export interface UkjColumn {
+  id: string;
+  label: string;
+  sortOrder: number;
+  createdBy?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface UkjScore {
+  id: string;
+  studentId: string;
+  columnId: string;
+  score: number;
+  note?: string | null;
+  updatedBy?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface UkjSeedScoreEntry {
+  juzLabel: string;
+  score: number;
+  note?: string;
+}
+
+export interface UkjSeedStudentRow {
+  sheetGrade: '7' | '8' | '9' | '10' | '11' | '12';
+  excelName: string;
+  scores: UkjSeedScoreEntry[];
+}
